@@ -10,8 +10,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 
 - Added Python 3.15 support.
 - Added `conda workspace ship` to build native launchers from a selected locked
-  workspace environment through conda-ship, with online, external, and embedded
-  package layouts. (#194)
+  workspace environment through conda-ship 0.11.1 or later, with online,
+  external, and embedded package layouts. (#194)
 
 ### Fixed
 
