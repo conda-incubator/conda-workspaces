@@ -96,6 +96,7 @@ from .paths import (
     anchored_directory,
     atomic_write_text,
     canonicalize_system_path_alias,
+    is_path_segment,
     output_paths_collide,
     parse_relative_posix_path,
     read_regular_file_bytes,
@@ -1488,11 +1489,18 @@ class CondaLockLoader(EnvironmentSpecBase):
         from conda.models.records import PackageRecord
 
         selected_metadata: list[dict[str, Any]] = []
+        package_subdirs: set[str] = set()
         for ref in refs:
             if isinstance(ref, dict):
                 url = ref.get("conda")
                 if isinstance(url, str) and url in records_by_url:
                     selected_metadata.append(records_by_url[url])
+                    if (package_platform or platform) not in context.known_subdirs:
+                        subdir = Channel(url).subdir
+                        if subdir in context.known_subdirs and subdir != "noarch":
+                            package_subdirs.add(subdir)
+        if len(package_subdirs) == 1:
+            package_platform = package_subdirs.pop()
         if batch_expansion_budget is not None:
             batch_expansion_budget.consume(
                 {"packages": selected_metadata},
@@ -1504,6 +1512,15 @@ class CondaLockLoader(EnvironmentSpecBase):
         ).consume(
             {"packages": selected_metadata},
             label="Lockfile",
+        )
+        pypi_channel = next(
+            (
+                channel
+                for entry in env_data.get("channels", [])
+                if (channel := Channel(entry["url"])).canonical_name
+                == CONDA_PYPI_CHANNEL_NAME
+            ),
+            None,
         )
         records: list[PackageRecord] = []
         for ref in refs:
@@ -1529,37 +1546,78 @@ class CondaLockLoader(EnvironmentSpecBase):
                 )
             cls.digest_fragment_for_record(metadata, url)
             package_url = redact_url(url)
-            dist = Dist(package_url)
-            identity = {
-                "name": dist.name,
-                "version": dist.version,
-                "build": dist.build_string,
-                "subdir": dist.subdir,
-                "fn": dist.to_filename(),
-            }
+            filename = urlsplit(package_url).path.rsplit("/", 1)[-1]
+            if filename.endswith(".whl"):
+                identity = {
+                    key: metadata.get(key) for key in ("name", "version", "build")
+                }
+                if not all(
+                    isinstance(value, str) and value for value in identity.values()
+                ):
+                    raise ValueError(
+                        f"Wheel package URL {package_url!r} is missing identity "
+                        "metadata. Regenerate the lockfile"
+                    )
+                if not is_path_segment(
+                    f"{identity['name']}-{identity['version']}-{identity['build']}.json"
+                ):
+                    raise ValueError(
+                        f"Wheel package URL {package_url!r} has unsafe "
+                        "identity metadata"
+                    )
+                subdir = metadata.get("subdir")
+                if subdir is not None and (not isinstance(subdir, str) or not subdir):
+                    raise ValueError(
+                        f"Wheel package URL {package_url!r} has invalid subdir metadata"
+                    )
+                if (
+                    subdir is None
+                    and (package_platform or platform) not in context.known_subdirs
+                ):
+                    raise ValueError(
+                        f"Cannot determine a conda subdir for wheel package "
+                        f"{package_url!r} on target {platform!r}"
+                    )
+                identity["subdir"] = subdir
+                identity["fn"] = filename
+                channel = (
+                    pypi_channel
+                    if pypi_channel is not None
+                    and cls.url_matches_channel(package_url, (PYTHONHOSTED_URL_PREFIX,))
+                    else Channel(package_url)
+                )
+                build_number = metadata.get("build_number", 0)
+            else:
+                dist = Dist(package_url)
+                identity = {
+                    "name": dist.name,
+                    "version": dist.version,
+                    "build": dist.build_string,
+                    "subdir": dist.subdir,
+                    "fn": dist.to_filename(),
+                }
+                channel = dist.channel
+                build_number = metadata.get("build_number", dist.build_number)
             for key, value in identity.items():
                 if metadata.get(key) is not None and metadata[key] != value:
                     raise ValueError(
                         f"Package URL {package_url!r} disagrees with its {key} metadata"
                     )
             if (
-                dist.subdir is not None
+                identity["subdir"] is not None
                 and (package_platform or platform) in context.known_subdirs
-                and dist.subdir not in {"noarch", package_platform or platform}
+                and identity["subdir"] not in {"noarch", package_platform or platform}
             ):
                 raise ValueError(
                     f"Package URL {package_url!r} does not match target {platform!r}"
                 )
+            identity["subdir"] = identity["subdir"] or package_platform or platform
             records.append(
                 PackageRecord.from_objects(
                     metadata,
-                    name=dist.name,
-                    version=dist.version,
-                    build=dist.build_string,
-                    build_number=metadata.get("build_number", dist.build_number),
-                    channel=dist.channel,
-                    subdir=dist.subdir or package_platform or platform,
-                    fn=dist.to_filename(),
+                    **identity,
+                    build_number=build_number,
+                    channel=channel,
                     url=package_url,
                 )
             )
@@ -2022,6 +2080,15 @@ class CondaLockLoader(EnvironmentSpecBase):
                 package_url = redact_url(pkg.url)
                 platform_refs.append({"conda": package_url})
                 package_kwargs: dict[str, Any] = {"conda": package_url}
+                if urlsplit(package_url).path.endswith(".whl"):
+                    # A platform wheel can serve several targets (e.g. universal2).
+                    # Its concrete subdir belongs to the selected solution.
+                    package_kwargs.update(
+                        name=pkg.name,
+                        version=pkg.version,
+                        build=pkg.build,
+                        subdir="noarch" if pkg.subdir == "noarch" else None,
+                    )
                 for metadata_field in (
                     "build_number",
                     "sha256",
