@@ -1043,8 +1043,12 @@ def block_conda_pypi(monkeypatch: pytest.MonkeyPatch) -> None:
             {"name": "requests", "spec": ">=2.28", "extras": ("security", "socks")},
             "requests",
         ),
+        (
+            {"name": "requests", "extras": ("socks",)},
+            "requests",
+        ),
     ],
-    ids=["translates-names", "handles-extras"],
+    ids=["translates-names", "handles-extras", "extras-without-version"],
 )
 def test_build_pypi_specs(
     fake_pypi_translate: None,
@@ -1061,6 +1065,8 @@ def test_build_pypi_specs(
 
     assert len(specs) == 1
     assert specs[0].name == expected_name
+    assert specs[0].get_raw_value("version") == (pypi_dep.spec or None)
+    assert specs[0].get_raw_value("extras") == (pypi_dep.extras or None)
 
 
 def test_build_pypi_specs_skips_path_deps(

@@ -18,6 +18,7 @@ classifiers = [
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
   "Programming Language :: Python :: 3.14",
+  "Programming Language :: Python :: 3.15",
   "Programming Language :: Python :: Implementation :: CPython",
 ]
 dependencies = [
@@ -122,6 +123,7 @@ pre-commit = ">=4.0"
 
 [tool.pixi.feature.test.dependencies]
 cyclonedx-cli = ">=0.33.1,<0.34"
+dotnet-runtime = ">=10,<11"  # cyclonedx-cli 0.33 requires .NET 10.
 pytest = ">=8.0"
 pytest-cov = ">=4.0"
 pytest-httpserver = ">=1.1"
@@ -148,6 +150,9 @@ python = "3.13.*"
 [tool.pixi.feature.py314.dependencies]
 python = "3.14.*"
 
+[tool.pixi.feature.py315.dependencies]
+python = "3.15.*"
+
 [tool.pixi.feature.docs.dependencies]
 sphinx = ">=7.0"
 conda-sphinx-theme = ">=0.2"
@@ -166,6 +171,7 @@ test-py311 = {features = ["test", "py311"], solve-group = "test-py311"}
 test-py312 = {features = ["test", "py312"], solve-group = "test-py312"}
 test-py313 = {features = ["test", "py313"], solve-group = "test-py313"}
 test-py314 = {features = ["test", "py314"], solve-group = "test-py314"}
+test-py315 = {features = ["test", "py315"], solve-group = "test-py315"}
 docs = {features = ["docs"], solve-group = "default"}
 
 [tool.pixi.tasks]

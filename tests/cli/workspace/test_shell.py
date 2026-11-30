@@ -212,7 +212,7 @@ def test_shell_preserves_safe_activation_paths(
         shell = shell_cls(prefix)
         assert Path(shell.executable()).is_absolute()
         assert Path.cwd() == workspace
-        scripts.append(shell._spawn_script())
+        scripts.append(shell.script())
         return 0
 
     monkeypatch.setattr("conda_spawn.main.spawn", inspect_spawn)

@@ -216,10 +216,10 @@ def test_add_conda_deps_to_pixi_toml(
             },
         ),
         (
-            "pkgs/main::numpy[build='py*']",
+            "defaults::numpy[build='py*']",
             {
                 "build": "py*",
-                "channel": "pkgs/main",
+                "channel": "defaults",
             },
         ),
         (

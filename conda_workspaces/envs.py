@@ -412,10 +412,10 @@ def _build_pypi_specs(
     specs: list[MatchSpec] = []
     for dep in pypi_deps:
         conda_name = pypi_to_conda_name(dep.name)
-        extras = f"[{','.join(dep.extras)}]" if dep.extras else ""
-        base = f"{conda_name}{extras}"
-        spec_str = f"{base}{dep.spec}" if dep.spec else base
-        specs.append(MatchSpec(spec_str))
+        spec = MatchSpec(f"{conda_name}{dep.spec}" if dep.spec else conda_name)
+        if dep.extras:
+            spec = MatchSpec(spec, extras=dep.extras)
+        specs.append(spec)
     return specs
 
 
