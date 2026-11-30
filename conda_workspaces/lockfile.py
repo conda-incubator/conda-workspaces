@@ -1486,7 +1486,6 @@ class CondaLockLoader(EnvironmentSpecBase):
         selected package records against the remaining expansion budget.
         """
         from conda.base.context import context
-        from conda.models.records import PackageRecord
 
         selected_metadata: list[dict[str, Any]] = []
         package_subdirs: set[str] = set()
@@ -1536,92 +1535,111 @@ class CondaLockLoader(EnvironmentSpecBase):
                 raise ValueError(
                     f"Package URL {redact_url(url)!r} has no top-level record"
                 )
-            if "pypi" in metadata or (
-                "conda" in metadata
-                and "url" in metadata
-                and metadata["conda"] != metadata["url"]
-            ):
-                raise ValueError(
-                    f"Package URL {redact_url(url)!r} has inconsistent package sources"
-                )
-            cls.digest_fragment_for_record(metadata, url)
-            package_url = redact_url(url)
-            filename = urlsplit(package_url).path.rsplit("/", 1)[-1]
-            if filename.endswith(".whl"):
-                identity = {
-                    key: metadata.get(key) for key in ("name", "version", "build")
-                }
-                if not all(
-                    isinstance(value, str) and value for value in identity.values()
-                ):
-                    raise ValueError(
-                        f"Wheel package URL {package_url!r} is missing identity "
-                        "metadata. Regenerate the lockfile"
-                    )
-                if not is_path_segment(
-                    f"{identity['name']}-{identity['version']}-{identity['build']}.json"
-                ):
-                    raise ValueError(
-                        f"Wheel package URL {package_url!r} has unsafe "
-                        "identity metadata"
-                    )
-                subdir = metadata.get("subdir")
-                if subdir is not None and (not isinstance(subdir, str) or not subdir):
-                    raise ValueError(
-                        f"Wheel package URL {package_url!r} has invalid subdir metadata"
-                    )
-                if (
-                    subdir is None
-                    and (package_platform or platform) not in context.known_subdirs
-                ):
-                    raise ValueError(
-                        f"Cannot determine a conda subdir for wheel package "
-                        f"{package_url!r} on target {platform!r}"
-                    )
-                identity["subdir"] = subdir
-                identity["fn"] = filename
-                channel = (
-                    pypi_channel
-                    if pypi_channel is not None
-                    and cls.url_matches_channel(package_url, (PYTHONHOSTED_URL_PREFIX,))
-                    else Channel(package_url)
-                )
-                build_number = metadata.get("build_number", 0)
-            else:
-                dist = Dist(package_url)
-                identity = {
-                    "name": dist.name,
-                    "version": dist.version,
-                    "build": dist.build_string,
-                    "subdir": dist.subdir,
-                    "fn": dist.to_filename(),
-                }
-                channel = dist.channel
-                build_number = metadata.get("build_number", dist.build_number)
-            for key, value in identity.items():
-                if metadata.get(key) is not None and metadata[key] != value:
-                    raise ValueError(
-                        f"Package URL {package_url!r} disagrees with its {key} metadata"
-                    )
-            if (
-                identity["subdir"] is not None
-                and (package_platform or platform) in context.known_subdirs
-                and identity["subdir"] not in {"noarch", package_platform or platform}
-            ):
-                raise ValueError(
-                    f"Package URL {package_url!r} does not match target {platform!r}"
-                )
-            identity["subdir"] = identity["subdir"] or package_platform or platform
             records.append(
-                PackageRecord.from_objects(
+                cls._package_record_from_metadata(
                     metadata,
-                    **identity,
-                    build_number=build_number,
-                    channel=channel,
-                    url=package_url,
+                    url,
+                    platform,
+                    package_platform=package_platform,
+                    pypi_channel=pypi_channel,
                 )
             )
         return records
+
+    @classmethod
+    def _package_record_from_metadata(
+        cls,
+        metadata: dict[str, Any],
+        url: str,
+        platform: str,
+        *,
+        package_platform: str | None = None,
+        pypi_channel: Channel | None = None,
+    ) -> PackageRecord:
+        """Validate and reconstruct one package record without fetching its archive.
+
+        Wheel records need the solved conda identity from the lockfile because
+        wheel filenames cannot preserve conda name mappings or build strings.
+        """
+        from conda.base.context import context
+        from conda.models.records import PackageRecord
+
+        target_subdir = package_platform or platform
+        if "pypi" in metadata or (
+            "conda" in metadata
+            and "url" in metadata
+            and metadata["conda"] != metadata["url"]
+        ):
+            raise ValueError(
+                f"Package URL {redact_url(url)!r} has inconsistent package sources"
+            )
+        cls.digest_fragment_for_record(metadata, url)
+        package_url = redact_url(url)
+        filename = urlsplit(package_url).path.rsplit("/", 1)[-1]
+        if filename.endswith(".whl"):
+            identity = {key: metadata.get(key) for key in ("name", "version", "build")}
+            if not all(isinstance(value, str) and value for value in identity.values()):
+                raise ValueError(
+                    f"Wheel package URL {package_url!r} is missing identity "
+                    "metadata. Regenerate the lockfile"
+                )
+            if not is_path_segment(
+                f"{identity['name']}-{identity['version']}-{identity['build']}.json"
+            ):
+                raise ValueError(
+                    f"Wheel package URL {package_url!r} has unsafe identity metadata"
+                )
+            subdir = metadata.get("subdir")
+            if subdir is not None and (not isinstance(subdir, str) or not subdir):
+                raise ValueError(
+                    f"Wheel package URL {package_url!r} has invalid subdir metadata"
+                )
+            if subdir is None and target_subdir not in context.known_subdirs:
+                raise ValueError(
+                    f"Cannot determine a conda subdir for wheel package "
+                    f"{package_url!r} on target {platform!r}"
+                )
+            identity["subdir"] = subdir
+            identity["fn"] = filename
+            channel = (
+                pypi_channel
+                if pypi_channel is not None
+                and cls.url_matches_channel(package_url, (PYTHONHOSTED_URL_PREFIX,))
+                else Channel(package_url)
+            )
+            build_number = metadata.get("build_number", 0)
+        else:
+            dist = Dist(package_url)
+            identity = {
+                "name": dist.name,
+                "version": dist.version,
+                "build": dist.build_string,
+                "subdir": dist.subdir,
+                "fn": dist.to_filename(),
+            }
+            channel = dist.channel
+            build_number = metadata.get("build_number", dist.build_number)
+        for key, value in identity.items():
+            if metadata.get(key) is not None and metadata[key] != value:
+                raise ValueError(
+                    f"Package URL {package_url!r} disagrees with its {key} metadata"
+                )
+        if (
+            identity["subdir"] is not None
+            and target_subdir in context.known_subdirs
+            and identity["subdir"] not in {"noarch", target_subdir}
+        ):
+            raise ValueError(
+                f"Package URL {package_url!r} does not match target {platform!r}"
+            )
+        identity["subdir"] = identity["subdir"] or target_subdir
+        return PackageRecord.from_objects(
+            metadata,
+            **identity,
+            build_number=build_number,
+            channel=channel,
+            url=package_url,
+        )
 
     @classmethod
     def seed_prefix_from_data(
