@@ -1499,6 +1499,234 @@ def test_conda_lock_loader_reconstructs_package_records_from_metadata(
     assert certifi.md5 == "d" * 32
 
 
+@pytest.fixture(
+    params=[
+        ("pyqplot", "pyqplot", "0.7.3", "py3_none_any_0", 0, "noarch", "py3-none-any"),
+        (
+            "example-wheel",
+            "example_wheel",
+            "1.2.0",
+            "cp313_cp313_manylinux_2_17_x86_64_7",
+            7,
+            "linux-64",
+            "cp313-cp313-manylinux_2_17_x86_64",
+        ),
+        (
+            "airflow",
+            "apache_airflow",
+            "3.0.0",
+            "py3_none_any_0",
+            0,
+            "noarch",
+            "py3-none-any",
+        ),
+    ],
+    ids=["universal", "platform-specific", "mapped-name"],
+)
+def wheel_lockfile(
+    request: pytest.FixtureRequest,
+) -> tuple[dict[str, Any], PackageRecord]:
+    name, wheel_name, version, build, build_number, subdir, tags = request.param
+    filename = f"{wheel_name}-{version}-{tags}.whl"
+    channel = "https://conda.anaconda.org/conda-pypi"
+    record = PackageRecord(
+        name=name,
+        version=version,
+        build=build,
+        build_number=build_number,
+        channel=channel,
+        subdir=subdir,
+        fn=filename,
+        url=f"https://files.pythonhosted.org/packages/ab/cd/{filename}",
+        sha256="a" * 64,
+        depends=[],
+    )
+    environment = _SolvedEnvironment(
+        name="default",
+        platform="linux-64",
+        package_platform="linux-64",
+        config=EnvironmentConfig(channels=(channel,)),
+        explicit_packages=[record],
+    )
+    return CondaLockLoader.compose([environment]), record
+
+
+@pytest.mark.parametrize("route", ["records", "metadata-only"])
+def test_wheel_lockfile_preserves_identity_and_satisfies_manifest(
+    wheel_lockfile: tuple[dict[str, Any], PackageRecord],
+    satisfiability_config_factory: Callable[..., WorkspaceConfig],
+    monkeypatch: pytest.MonkeyPatch,
+    route: str,
+) -> None:
+    data, original = wheel_lockfile
+    monkeypatch.setattr(
+        "conda_lockfiles.rattler_lock.v6.records_from_conda_urls",
+        lambda *args, **kwargs: pytest.fail("wheel metadata required a download"),
+    )
+    loader = CondaLockLoader(LOCKFILE_NAME, data=data)
+    if route == "records":
+        records = loader.package_records_for("default", "linux-64")
+    else:
+        records = loader.env_for("linux-64", metadata_only=True).explicit_packages
+    (record,) = records
+    assert (
+        record.name,
+        record.version,
+        record.build,
+        record.build_number,
+        record.channel.canonical_name,
+        record.subdir,
+        record.fn,
+        record.url,
+        record.sha256,
+    ) == (
+        original.name,
+        original.version,
+        original.build,
+        original.build_number,
+        "conda-pypi",
+        original.subdir,
+        original.fn,
+        original.url,
+        original.sha256,
+    )
+    config = satisfiability_config_factory(
+        platforms=["linux-64"],
+        channels=["conda-pypi"],
+        deps={
+            original.name: MatchSpec(
+                name=original.name,
+                version=original.version,
+                build=original.build,
+                channel="conda-pypi",
+            )
+        },
+    )
+    status = check_lockfile_satisfiability(config, loader, "linux-64")
+    assert status.status == LockfileStatus.UP_TO_DATE, status.reason
+
+
+@pytest.mark.parametrize("field", ["name", "version", "build"])
+@pytest.mark.parametrize(
+    "value", [None, "", 42], ids=["missing", "empty", "non-string"]
+)
+def test_wheel_lockfile_requires_solved_identity(
+    wheel_lockfile: tuple[dict[str, Any], PackageRecord],
+    field: str,
+    value: object,
+) -> None:
+    data, _ = wheel_lockfile
+    metadata = data["packages"][0]
+    if value is None:
+        metadata.pop(field)
+    else:
+        metadata[field] = value
+
+    with pytest.raises(ValueError, match="Regenerate the lockfile"):
+        CondaLockLoader.package_records_for_env_data(data, "default", "linux-64")
+
+
+@pytest.mark.parametrize("field", ["name", "version", "build"])
+@pytest.mark.parametrize(
+    "value",
+    ["../../outside", "..\\outside", "C:outside", "bad\x00value"],
+    ids=["parent", "windows-parent", "windows-drive", "nul"],
+)
+def test_wheel_lockfile_rejects_unsafe_identity_before_prefix_writes(
+    wheel_lockfile: tuple[dict[str, Any], PackageRecord],
+    tmp_path: Path,
+    field: str,
+    value: str,
+) -> None:
+    data, _ = wheel_lockfile
+    data["packages"][0][field] = value
+    prefix = tmp_path / "seed"
+
+    with pytest.raises(ValueError, match="unsafe identity metadata"):
+        CondaLockLoader.seed_prefix_from_data(data, "default", "linux-64", prefix, ())
+
+    assert not prefix.exists()
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "match"),
+    [
+        ("subdir", "win-64", "does not match target"),
+        ("fn", "different.whl", "disagrees with its fn metadata"),
+    ],
+    ids=["wrong-platform", "wrong-filename"],
+)
+def test_wheel_lockfile_rejects_conflicting_metadata(
+    wheel_lockfile: tuple[dict[str, Any], PackageRecord],
+    field: str,
+    value: str,
+    match: str,
+) -> None:
+    data, _ = wheel_lockfile
+    data["packages"][0][field] = value
+    with pytest.raises(ValueError, match=match):
+        CondaLockLoader.package_records_for_env_data(data, "default", "linux-64")
+
+
+@pytest.mark.parametrize("rich_target", [False, True], ids=["subdir", "rich-target"])
+def test_wheel_lockfile_reconstructs_shared_artifact_for_each_platform(
+    rich_target: bool,
+) -> None:
+    filename = "example-1.0-cp313-cp313-macosx_11_0_universal2.whl"
+    environments = [
+        _SolvedEnvironment(
+            name="default",
+            platform=f"{platform}-custom" if rich_target else platform,
+            package_platform=platform,
+            config=EnvironmentConfig(
+                channels=(
+                    "https://conda.anaconda.org/conda-forge",
+                    "https://conda.anaconda.org/conda-pypi",
+                )
+            ),
+            explicit_packages=[
+                PackageRecord(
+                    name="example",
+                    version="1.0",
+                    build="cp313_cp313_macosx_11_0_universal2_0",
+                    build_number=0,
+                    subdir=platform,
+                    channel="conda-pypi",
+                    fn=filename,
+                    url=f"https://files.pythonhosted.org/packages/ab/cd/{filename}",
+                    sha256="a" * 64,
+                    depends=[],
+                ),
+                PackageRecord(
+                    name="python",
+                    version="3.13.0",
+                    build="0",
+                    build_number=0,
+                    subdir=platform,
+                    channel="conda-forge",
+                    fn="python-3.13.0-0.conda",
+                    url=(
+                        f"https://conda.anaconda.org/conda-forge/{platform}/"
+                        "python-3.13.0-0.conda"
+                    ),
+                    sha256="b" * 64,
+                    depends=[],
+                ),
+            ],
+        )
+        for platform in ("osx-64", "osx-arm64")
+    ]
+    data = CondaLockLoader.compose(environments)
+    loader = CondaLockLoader(LOCKFILE_NAME, data=data)
+
+    for platform in ("osx-64", "osx-arm64"):
+        target = f"{platform}-custom" if rich_target else platform
+        record, _ = loader.package_records_for("default", target)
+        assert record.name == "example"
+        assert record.subdir == platform
+        assert loader.package_platform_for(target) == platform
+
+
 @pytest.mark.parametrize(
     ("mutation", "match"),
     [
@@ -4107,6 +4335,37 @@ def test_channel_lookup_work_depends_on_package_path_depth(
 
     assert CondaLockLoader._url_matches_locations(package_url, locations)
     assert len(probes) <= 2 * len(package_path)
+
+
+@pytest.mark.parametrize(
+    ("package_url", "channel_urls", "expected"),
+    [
+        pytest.param(
+            "https://files.pythonhosted.org/packages/pkg-1.0.whl",
+            ("https://conda.anaconda.org/conda-pypi/noarch",),
+            True,
+            id="conda-pypi-wheel",
+        ),
+        pytest.param(
+            "https://files.pythonhosted.org/packages/pkg-1.0.whl",
+            ("https://conda.anaconda.org/conda-forge/noarch",),
+            False,
+            id="wheel-without-conda-pypi",
+        ),
+        pytest.param(
+            "https://example.com/packages/pkg-1.0.whl",
+            ("https://conda.anaconda.org/conda-pypi/noarch",),
+            False,
+            id="other-external-origin",
+        ),
+    ],
+)
+def test_url_matches_channel_wheel_origin(
+    package_url: str,
+    channel_urls: tuple[str, ...],
+    expected: bool,
+) -> None:
+    assert CondaLockLoader.url_matches_channel(package_url, channel_urls) is expected
 
 
 @pytest.mark.parametrize(
