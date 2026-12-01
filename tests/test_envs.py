@@ -15,12 +15,19 @@ from typing import TYPE_CHECKING
 import pytest
 
 if TYPE_CHECKING:
+    from argparse import ArgumentParser, Namespace
+    from collections.abc import Iterator
+    from typing import Any
+
     from tests.conftest import CreateWorkspaceEnv, SnapshotTree
 
 from conda.base.constants import PREFIX_STATE_FILE, ChannelPriority, UpdateModifier
 from conda.base.context import context as conda_context
+from conda.base.context import reset_context
+from conda.cli.main import main_subshell
 from conda.core.envs_manager import PrefixData
 from conda.exceptions import PackageNotInstalledError, UnsatisfiableError
+from conda.models.environment import Environment as CondaEnvironment
 from conda.models.records import PrefixRecord
 
 import conda_workspaces.envs as envs_mod
@@ -1202,7 +1209,25 @@ def test_install_path_deps_warns_git_url(
 
 
 @pytest.fixture
-def fake_pypi_build(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+def pypi_context_calls() -> Iterator[
+    list[tuple[tuple[str | Channel, ...], ChannelPriority]]
+]:
+    """Record build/install settings against a different base configuration."""
+    with (
+        conda_context._override("_channels", ("defaults", "conda-pypi")),
+        conda_context._override("channel_priority", ChannelPriority.FLEXIBLE),
+        conda_context._override("use_local", False),
+        conda_context._override("_argparse_args", {}),
+    ):
+        yield []
+
+
+@pytest.fixture
+def fake_pypi_build(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    pypi_context_calls: list[tuple[tuple[str | Channel, ...], ChannelPriority]],
+):
     """Inject fake ``conda_pypi.build`` and ``conda_pypi.installer`` modules.
 
     Returns ``(build_calls, install_calls)`` lists that record invocations.
@@ -1217,43 +1242,134 @@ def fake_pypi_build(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
 
     def fake_pypa_to_conda(project, **kwargs):
         build_calls.append({"project": project, **kwargs})
+        pypi_context_calls.append(
+            (conda_context.channels, conda_context.channel_priority)
+        )
         return sentinel_package
 
     def fake_install_ephemeral(prefix, package):
         install_calls.append(package)
+        pypi_context_calls.append(
+            (conda_context.channels, conda_context.channel_priority)
+        )
 
-    conda_pypi = types.ModuleType("conda_pypi")
     build_mod = types.ModuleType("conda_pypi.build")
     build_mod.pypa_to_conda = fake_pypa_to_conda
     inst_mod = types.ModuleType("conda_pypi.installer")
     inst_mod.install_ephemeral_conda = fake_install_ephemeral
 
-    monkeypatch.setitem(sys.modules, "conda_pypi", conda_pypi)
     monkeypatch.setitem(sys.modules, "conda_pypi.build", build_mod)
     monkeypatch.setitem(sys.modules, "conda_pypi.installer", inst_mod)
 
     return build_calls, install_calls, build_mod, sentinel_package
 
 
+@pytest.mark.parametrize("editable", [True, False], ids=["editable", "wheel"])
+@pytest.mark.parametrize(
+    "priority, expected_priority",
+    [
+        ("strict", ChannelPriority.STRICT),
+        ("disabled", ChannelPriority.DISABLED),
+        (None, ChannelPriority.FLEXIBLE),
+    ],
+    ids=["strict", "disabled", "inherited"],
+)
 def test_install_path_deps_success(
     fake_pypi_build: tuple,
+    pypi_context_calls: list[tuple[tuple[str | Channel, ...], ChannelPriority]],
     tmp_path: Path,
+    editable: bool,
+    priority: str | None,
+    expected_priority: ChannelPriority,
 ) -> None:
     """When conda-pypi is available, builds and installs path deps."""
     build_calls, install_calls, _, sentinel_package = fake_pypi_build
 
     resolved = ResolvedEnvironment(
         name="default",
+        channels=[Channel("conda-forge"), Channel("workspace-builds")],
+        channel_priority=priority,
         pypi_dependencies={
-            "local": PyPIDependency(name="local", path="./src", editable=True),
+            "local": PyPIDependency(name="local", path="./src", editable=editable),
         },
     )
     _install_path_deps(tmp_path, resolved)
 
     assert len(build_calls) == 1
-    assert build_calls[0]["distribution"] == "editable"
+    assert build_calls[0]["distribution"] == ("editable" if editable else "wheel")
     assert len(install_calls) == 1
     assert install_calls[0] == sentinel_package
+    assert pypi_context_calls == [
+        (tuple(resolved.channels), expected_priority),
+        (tuple(resolved.channels), expected_priority),
+    ]
+    assert conda_context.channels == ("defaults", "conda-pypi")
+    assert conda_context.channel_priority == ChannelPriority.FLEXIBLE
+
+
+@pytest.mark.parametrize(
+    "use_local, channel_names",
+    [
+        (False, ["conda-forge", "workspace-builds"]),
+        (True, ["conda-forge", "workspace-builds"]),
+        (True, []),
+        (True, ["local"]),
+    ],
+    ids=["base", "base-local", "empty", "declared-local"],
+)
+def test_install_path_deps_keeps_channels_through_nested_conda(
+    fake_pypi_build: tuple,
+    pypi_context_calls: list[tuple[tuple[str | Channel, ...], ChannelPriority]],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    use_local: bool,
+    channel_names: list[str],
+) -> None:
+    _, _, build_mod, _ = fake_pypi_build
+    install_mod = sys.modules["conda_pypi.installer"]
+    original_build = build_mod.pypa_to_conda
+    original_install = install_mod.install_ephemeral_conda
+    nested_calls: list[tuple[tuple[str | Channel, ...], ChannelPriority]] = []
+
+    def record_command(args: Namespace, parser: ArgumentParser) -> int:
+        nested_calls.append((conda_context.channels, conda_context.channel_priority))
+        if args.packages == ["hatchling"]:
+            assert CondaEnvironment.from_cli(args).config.channels == tuple(channels)
+        return 0
+
+    def build_with_conda(project: Path, **kwargs: Any) -> Path:
+        main_subshell("install", "--prefix", str(kwargs["prefix"]), "hatchling")
+        return original_build(project, **kwargs)
+
+    def install_with_conda(prefix: Path, package: Path) -> None:
+        main_subshell("install", "--prefix", str(prefix), str(package))
+        original_install(prefix, package)
+
+    monkeypatch.setattr("conda.cli.conda_argparse.do_call", record_command)
+    monkeypatch.setattr(build_mod, "pypa_to_conda", build_with_conda)
+    monkeypatch.setattr(install_mod, "install_ephemeral_conda", install_with_conda)
+    channels = [Channel(name) for name in channel_names]
+    resolved = ResolvedEnvironment(
+        name="default",
+        channels=channels,
+        channel_priority="strict",
+        pypi_dependencies={"local": PyPIDependency(name="local", path="./src")},
+    )
+
+    with conda_context._override("use_local", use_local):
+        try:
+            _install_path_deps(tmp_path, resolved)
+
+            expected = [(tuple(channels), ChannelPriority.STRICT)] * 2
+            assert nested_calls == expected
+            assert pypi_context_calls == expected
+            assert conda_context.use_local is use_local
+            assert conda_context.channels == (
+                (("local",) if use_local else ()) + ("defaults", "conda-pypi")
+            )
+            assert conda_context.channel_priority == ChannelPriority.FLEXIBLE
+        finally:
+            reset_context()
 
 
 @pytest.mark.parametrize(
@@ -1290,29 +1406,47 @@ def test_path_dependency_rejects_relative_anaconda_token(
     assert install_calls == []
 
 
-def test_install_path_deps_build_failure_raises(
+@pytest.mark.parametrize("operation", ["build", "install"], ids=["build", "install"])
+def test_install_path_deps_failure_restores_context(
     fake_pypi_build: tuple,
+    pypi_context_calls: list[tuple[tuple[str | Channel, ...], ChannelPriority]],
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
+    operation: str,
 ) -> None:
-    """A local package build failure fails the environment install."""
+    """A build or install failure restores the base conda settings."""
     _, _, build_mod, _ = fake_pypi_build
 
-    def broken_build(project, **kwargs):
-        raise RuntimeError("build exploded")
+    module, function = (
+        (build_mod, "pypa_to_conda")
+        if operation == "build"
+        else (sys.modules["conda_pypi.installer"], "install_ephemeral_conda")
+    )
+    original = getattr(module, function)
 
-    build_mod.pypa_to_conda = broken_build
-    monkeypatch.setitem(sys.modules, "conda_pypi.build", build_mod)
+    def fail(*args: Any, **kwargs: Any) -> None:
+        original(*args, **kwargs)
+        raise RuntimeError(f"{operation} exploded")
+
+    monkeypatch.setattr(module, function, fail)
 
     resolved = ResolvedEnvironment(
         name="default",
+        channels=[Channel("conda-forge")],
+        channel_priority="strict",
         pypi_dependencies={
             "broken": PyPIDependency(name="broken", path="./broken"),
         },
     )
 
-    with pytest.raises(SolveError, match="build exploded"):
+    with pytest.raises(SolveError, match=f"{operation} exploded"):
         _install_path_deps(tmp_path, resolved)
+
+    assert pypi_context_calls == [
+        (tuple(resolved.channels), ChannelPriority.STRICT)
+    ] * (1 if operation == "build" else 2)
+    assert conda_context.channels == ("defaults", "conda-pypi")
+    assert conda_context.channel_priority == ChannelPriority.FLEXIBLE
 
 
 def test_install_path_only_dependency_runs_without_solver(
