@@ -27,9 +27,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 - Preserve line breaks in CLI errors while escaping terminal controls. (#217)
 - Use workspace channels and channel priority when building local path
   dependencies. (#220)
-- Skip unavailable environments during installation and report platform
-  restrictions for explicit selections. Frozen installs use locked platform
-  availability when no platform is requested. (#219)
+- Install all environments that support the host platform with
+  `conda workspace install`, warning about platform exclusions. Unsupported
+  explicit `-e` or `--platform` selections fail with supported-platform hints,
+  as do installs with no compatible environments. Missing or invalid lock
+  entries remain errors. (#219, #226)
+- Select targets from the lockfile during `conda workspace install --frozen`
+  when `--platform` is omitted, even after manifest platform restrictions change.
+  Named targets use locked package metadata where available, with manifest
+  mappings required for empty or noarch-only named targets. Apply manifest
+  activation settings and local path dependencies only when the manifest target
+  has the same operating system and architecture as the locked packages. (#226)
 - Run conda-ship in isolated Python mode so workspace files and `PYTHONPATH`
   cannot replace the installed builder. (#194)
 - Preserve PyPI dependency extras when constructing conda MatchSpecs.
