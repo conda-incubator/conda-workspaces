@@ -169,9 +169,12 @@ after an installation or shell failure.
 
 ### Shell startup
 
-`conda workspace shell` and quickstart's shell step use conda-spawn for
-activation and the interactive session. The shell executable must be outside
-the workspace. Lookup uses absolute PATH directories and ignores relative
+`conda workspace shell` and quickstart's shell step require conda-spawn 0.3.0
+or later for activation and the interactive session. This version fixes
+`conda` commands in shells started from initialized POSIX and Windows
+PowerShell sessions, and activation with newer conda versions in cmd.exe.
+The shell executable must be outside the workspace. Lookup uses absolute
+PATH directories and ignores relative
 entries and executables that resolve into the workspace.
 
 Current conda activation code cannot safely quote all prefix paths. Shell

@@ -2,7 +2,7 @@ schema_version: 1
 
 context:
   version: ${{ env.get("SETUPTOOLS_SCM_PRETEND_VERSION", default="0.0.0dev0") }}
-  python_min: "3.10"
+  python_min: "3.11"
 
 package:
   name: conda-workspaces
@@ -32,7 +32,7 @@ requirements:
     - python >=${{ python_min }}
     - conda >=26.3
     - conda-lockfiles >=0.2.1
-    - conda-spawn >=0.1.0
+    - conda-spawn >=0.3.0
     - rich >=13.0
     - ruamel.yaml >=0.18
     - tomlkit >=0.13,!=0.15.0

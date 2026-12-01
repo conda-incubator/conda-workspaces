@@ -147,8 +147,6 @@ def test_ship_uses_installed_conda_ship(
     dry_run: bool,
     shadow_source: str | None,
 ) -> None:
-    if sys.version_info < (3, 11):
-        pytest.skip("conda-ship requires Python 3.11 or later")
     if conda_context.subdir == "linux-aarch64":
         pytest.skip("conda-forge does not provide conda-ship for linux-aarch64")
     monkeypatch.delenv("CONDA_SHIP_EXECUTABLE", raising=False)

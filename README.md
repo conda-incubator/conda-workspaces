@@ -6,7 +6,7 @@
 [![conda-forge](https://img.shields.io/conda/vn/conda-forge/conda-workspaces)](https://anaconda.org/conda-forge/conda-workspaces)
 [![Codecov](https://img.shields.io/codecov/c/github/conda-incubator/conda-workspaces)](https://codecov.io/gh/conda-incubator/conda-workspaces)
 [![License](https://img.shields.io/github/license/conda-incubator/conda-workspaces)](https://github.com/conda-incubator/conda-workspaces/blob/main/LICENSE)
-[![Python](https://img.shields.io/badge/python-3.10%E2%80%933.15-blue)](https://github.com/conda-incubator/conda-workspaces)
+[![Python](https://img.shields.io/badge/python-3.11%E2%80%933.15-blue)](https://github.com/conda-incubator/conda-workspaces)
 
 Multi-environment workspaces and task runner for conda,
 with pixi manifest compatibility.

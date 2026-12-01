@@ -711,9 +711,8 @@ def remove_anchored_directory(
 ) -> None:
     """Delete one directory tree through descriptors without following leaves.
 
-    ``shutil.rmtree`` only gained its public ``dir_fd`` argument in Python
-    3.11. This uses public ``os`` descriptor APIs so supported Python 3.10
-    platforms keep the same anchored deletion guarantee.
+    Check each opened directory's device and inode before deleting its entries,
+    and check its name again before removing it from the parent directory.
     """
     flags = (
         os.O_RDONLY

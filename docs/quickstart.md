@@ -2,6 +2,10 @@
 
 ## Installation
 
+conda-workspaces requires Python 3.11 or later in the environment where it
+is installed. The workspace environments it manages can use other Python
+versions.
+
 ::::{tab-set}
 
 :::{tab-item} conda
