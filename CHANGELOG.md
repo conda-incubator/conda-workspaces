@@ -9,9 +9,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 ### Added
 
 - Added Python 3.15 support.
+- Added `conda workspace ship` to build native launchers from a selected locked
+  workspace environment through conda-ship 0.11.1 or later, with online,
+  external, and embedded package layouts. (#194)
 
 ### Fixed
 
+- Run conda-ship in isolated Python mode so workspace files and `PYTHONPATH`
+  cannot replace the installed builder. (#194)
 - Preserve PyPI dependency extras when constructing conda MatchSpecs.
 
 ## 0.12.0 — 2026-10-20
