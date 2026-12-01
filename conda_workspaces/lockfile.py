@@ -603,6 +603,12 @@ class CondaLockLoader(EnvironmentSpecBase):
         self._environment_names_cache: tuple[str, ...] | None = None
         self._records_by_url_cache: dict[str, dict[str, Any]] | None = None
         self._environment_budgets: dict[int, tuple[int, int]] = {}
+        self._selection_target_count = 0
+        self._selection_package_refs = 0
+        self._selection_expansion_budget = DocumentExpansionBudget(
+            items=MAX_LOCKFILE_BATCH_EXPANDED_ITEMS,
+            strings=MAX_LOCKFILE_BYTES,
+        )
 
     def can_handle(self) -> bool:
         if self.path.name not in DEFAULT_FILENAMES:
@@ -934,6 +940,68 @@ class CondaLockLoader(EnvironmentSpecBase):
         """Return the platforms declared for lockfile environment *name*."""
         env_data = self._env_data(name)
         return tuple(sorted(env_data.get("packages", {})))
+
+    def resolve_platform_for(
+        self,
+        requested: str,
+        name: str = "default",
+        *,
+        platform_subdirs: Mapping[str, str] | None = None,
+    ) -> tuple[str, str]:
+        """Resolve a locked target and its backing subdir without manifest filtering.
+
+        An exact target wins over named variants. Package records determine a
+        variant's subdir, with manifest mappings used only for empty or noarch
+        targets whose lock records cannot identify an architecture.
+        """
+        from conda.base.context import context
+
+        available = self.platforms_for(name)
+        candidates = (requested,) if requested in available else available
+        for target in candidates:
+            try:
+                self._selection_target_count += 1
+                if self._selection_target_count > MAX_LOCKFILE_BATCH_TARGETS:
+                    raise ValueError(
+                        "Lockfile selection target count exceeds the allowed limit"
+                    )
+                self._selection_package_refs += len(
+                    self._data["environments"][name]["packages"][target]
+                )
+                if self._selection_package_refs > MAX_LOCKFILE_BATCH_PACKAGE_REFS:
+                    raise ValueError(
+                        "Lockfile selection package references exceed the allowed limit"
+                    )
+                records = self.package_records_for(
+                    name,
+                    target,
+                    batch_expansion_budget=self._selection_expansion_budget,
+                )
+                subdirs = {
+                    record.subdir for record in records if record.subdir != "noarch"
+                }
+                if target in context.known_subdirs:
+                    subdirs.add(target)
+                elif not subdirs and platform_subdirs and target in platform_subdirs:
+                    subdirs.add(platform_subdirs[target])
+                if len(subdirs) != 1 or not subdirs.issubset(context.known_subdirs):
+                    raise ValueError(
+                        f"Cannot determine one conda subdir for environment {name!r} "
+                        f"target {target!r}"
+                    )
+                package_platform = subdirs.pop()
+                self.validate_env_for_conversion(
+                    self._data,
+                    name,
+                    target,
+                    package_platform=package_platform,
+                    records_by_url=self._records_index(),
+                )
+            except ValueError as exc:
+                raise LockfileIntegrityError(self.path, str(exc)) from exc
+            if target == requested or package_platform == requested:
+                return target, package_platform
+        raise PlatformError(requested, list(available), known_platforms=available)
 
     def package_platform_for(self, platform: str, name: str = "default") -> str | None:
         """Find a target's conda subdir, or None without platform-specific records."""
@@ -1440,6 +1508,7 @@ class CondaLockLoader(EnvironmentSpecBase):
         platform: str,
         *,
         package_platform: str | None = None,
+        batch_expansion_budget: DocumentExpansionBudget | None = None,
     ) -> list[PackageRecord]:
         """Reconstruct one target using the sanitized lockfile and cached index."""
         data = self._data
@@ -1464,6 +1533,7 @@ class CondaLockLoader(EnvironmentSpecBase):
             package_platform=package_platform,
             remaining_items=remaining_items,
             remaining_strings=remaining_strings,
+            batch_expansion_budget=batch_expansion_budget,
         )
 
     @classmethod
@@ -2907,13 +2977,19 @@ class LockfileInstallPlan:
         target_prefix_override: str | Path | None = None,
         lockfile_data: dict[str, Any] | None = None,
         lockfile_loader: CondaLockLoader | None = None,
+        use_locked_platform: bool = False,
         update_names: set[str] | None = None,
         prune: bool = True,
         replace_existing: bool = False,
         require_absent: bool = False,
         validate_workspace: Callable[[], None] | None = None,
     ) -> LockfileInstallPlan:
-        """Fetch packages and validate every non-mutating install input."""
+        """Fetch packages and validate every non-mutating install input.
+
+        With *use_locked_platform*, implicit host selection follows lock records
+        even when the manifest's supported platforms have changed. An explicit
+        *platform* keeps the usual manifest validation and native-subdir check.
+        """
         from conda.base.context import context as conda_context
         from conda.core.link import PrefixSetup
         from conda.core.prefix_data import PrefixData
@@ -2948,15 +3024,27 @@ class LockfileInstallPlan:
         try:
             from .resolver import resolve_environment
 
+            select_locked = use_locked_platform and platform is None
+            if select_locked:
+                lock_platform, package_platform = lockfile_loader.resolve_platform_for(
+                    lock_platform,
+                    env_name,
+                    platform_subdirs=ctx.config.platform_subdirs,
+                )
             try:
                 resolved = resolve_environment(
                     ctx.config, env_name, lock_platform
                 ).with_absolute_paths(Path(ctx.config.root))
-                lock_platform = ctx.config.resolve_platform_name(
-                    lock_platform,
-                    resolved.platforms or ctx.config.platforms,
-                )
-                package_platform = ctx.config.platform_subdir(lock_platform)
+                if select_locked and resolved.platform_subdir(lock_platform) != (
+                    package_platform
+                ):
+                    resolved = None
+                elif not select_locked:
+                    lock_platform = ctx.config.resolve_platform_name(
+                        lock_platform,
+                        resolved.platforms or ctx.config.platforms,
+                    )
+                    package_platform = ctx.config.platform_subdir(lock_platform)
             except (EnvironmentNotFoundError, PlatformError):
                 if platform is not None:
                     raise

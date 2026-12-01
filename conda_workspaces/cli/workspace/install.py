@@ -75,46 +75,52 @@ def execute_install(args: argparse.Namespace, *, console: Console | None = None)
             "Explicit prefix installation requires an environment name.",
             hints=["Pass -e/--environment with --prefix."],
         )
-    target_platform = platform or ctx.platform
-    resolved_envs = (
-        {env_name: resolve_environment(config, env_name)}
-        if env_name
-        else resolve_all_environments(config)
-    )
-    env_names = []
-    for name, resolved in resolved_envs.items():
-        try:
-            resolved.target_platforms(
-                requested=(target_platform,), fallback=target_platform
-            )
-        except PlatformError as exc:
-            if env_name:
-                raise CondaWorkspacesError(
-                    f"Environment '{name}' is not available on platform "
-                    f"'{target_platform}'.",
-                    hints=exc.hints,
-                ) from exc
-            status.message(
-                console,
-                "Skipping",
-                "environment",
-                name,
-                style="bold yellow",
-                detail=f"not available on {target_platform}",
-            )
-        else:
-            env_names.append(name)
-    if not env_names:
-        platform_error = PlatformError(
-            target_platform,
-            sorted(
-                {target for env in resolved_envs.values() for target in env.platforms}
-            ),
+    env_names = [env_name] if env_name else list(config.environments)
+    if not frozen:
+        target_platform = platform or ctx.platform
+        resolved_envs = (
+            {env_name: resolve_environment(config, env_name)}
+            if env_name
+            else resolve_all_environments(config)
         )
-        raise CondaWorkspacesError(
-            f"No workspace environments support platform '{target_platform}'.",
-            hints=platform_error.hints,
-        )
+        env_names = []
+        for name, resolved in resolved_envs.items():
+            try:
+                resolved.target_platforms(
+                    requested=(target_platform,), fallback=target_platform
+                )
+            except PlatformError as exc:
+                if env_name or platform is not None:
+                    raise CondaWorkspacesError(
+                        f"Environment '{name}' is not available on platform "
+                        f"'{target_platform}'.",
+                        hints=exc.hints,
+                    ) from exc
+                status.message(
+                    console,
+                    "Skipping",
+                    "environment",
+                    name,
+                    style="bold yellow",
+                    detail=f"not available on {target_platform}",
+                )
+            else:
+                env_names.append(name)
+        if not env_names:
+            platform_error = PlatformError(
+                target_platform,
+                sorted(
+                    {
+                        target
+                        for env in resolved_envs.values()
+                        for target in env.platforms
+                    }
+                ),
+            )
+            raise CondaWorkspacesError(
+                f"No workspace environments support platform '{target_platform}'.",
+                hints=platform_error.hints,
+            )
     WorkspacePublication.validate_manifest_path(Path(config.manifest_path))
     publication = (
         None
@@ -167,6 +173,8 @@ def execute_install(args: argparse.Namespace, *, console: Console | None = None)
                 download_only=download_only,
                 force_reinstall=force,
                 validate_current=not frozen,
+                use_locked_platform=frozen and platform is None,
+                skip_unavailable=frozen and env_name is None and platform is None,
                 validate_workspace=validate_workspace,
                 read_lockfile=read_lockfile,
             )
@@ -199,6 +207,8 @@ def install_from_lockfile_all(
     download_only: bool = False,
     force_reinstall: bool = False,
     validate_current: bool = False,
+    use_locked_platform: bool = False,
+    skip_unavailable: bool = False,
     validate_workspace: Callable[[], None] | None = None,
     read_lockfile: Callable[[], bytes] | None = None,
 ) -> int:
@@ -244,9 +254,10 @@ def install_from_lockfile_all(
     lockfile_loader = CondaLockLoader(path, data=lockfile_data)
     with isolated_package_cache(dry_run):
         plans = []
+        available_platforms: set[str] = set()
         for name in env_names:
-            plans.append(
-                LockfileInstallPlan.prepare(
+            try:
+                plan = LockfileInstallPlan.prepare(
                     ctx,
                     name,
                     prefix=prefix,
@@ -254,10 +265,34 @@ def install_from_lockfile_all(
                     target_prefix_override=target_prefix_override,
                     lockfile_loader=lockfile_loader,
                     replace_existing=force_reinstall,
+                    use_locked_platform=use_locked_platform,
                     validate_workspace=validate_workspace,
                 )
+            except PlatformError as exc:
+                if not skip_unavailable or platform is not None:
+                    raise CondaWorkspacesError(
+                        f"Environment '{name}' is not available on platform "
+                        f"'{platform or ctx.platform}'.",
+                        hints=exc.hints,
+                    ) from exc
+                available_platforms.update(exc.available)
+                status.message(
+                    console,
+                    "Skipping",
+                    "environment",
+                    name,
+                    style="bold yellow",
+                    detail=f"not available on {ctx.platform}",
+                )
+            else:
+                plans.append((name, plan))
+        if not plans:
+            platform_error = PlatformError(ctx.platform, sorted(available_platforms))
+            raise CondaWorkspacesError(
+                f"No workspace environments support platform '{ctx.platform}'.",
+                hints=platform_error.hints,
             )
-        for index, (name, plan) in enumerate(zip(env_names, plans, strict=True)):
+        for index, (name, plan) in enumerate(plans):
             if index > 0:
                 console.print()
             status.message(

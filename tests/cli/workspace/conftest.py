@@ -20,6 +20,7 @@ from conda.models.records import PackageRecord
 from conda_workspaces.cli.main import generate_workspace_parser
 from conda_workspaces.cli.workspace import ship
 from conda_workspaces.context import WorkspaceContext
+from conda_workspaces.lockfile import LockfileInstallPlan
 from conda_workspaces.manifests import detect_and_parse
 from conda_workspaces.resolver import resolve_all_environments
 
@@ -59,6 +60,7 @@ def install_platform_workspace(
             "win-64",
         ),
         manifest_extra: str = _PLATFORM_FEATURES,
+        locked_targets: dict[str, tuple[str, ...]] | None = None,
     ) -> WorkspaceContext:
         manifest = tmp_path / "conda.toml"
         manifest.write_text(
@@ -88,6 +90,11 @@ def install_platform_workspace(
             workspace_context,
         )
         monkeypatch.delenv("CI", raising=False)
+        if locked_targets is None:
+            locked_targets = {
+                name: tuple(resolved.target_platforms(fallback=platform))
+                for name, resolved in resolve_all_environments(config).items()
+            }
         (ctx.root / "conda.lock").write_text(
             json.dumps(
                 {
@@ -95,14 +102,9 @@ def install_platform_workspace(
                     "environments": {
                         name: {
                             "channels": [],
-                            "packages": {
-                                target: []
-                                for target in resolved.target_platforms(
-                                    fallback=platform
-                                )
-                            },
+                            "packages": {target: [] for target in targets},
                         }
-                        for name, resolved in resolve_all_environments(config).items()
+                        for name, targets in locked_targets.items()
                     },
                     "packages": [],
                 }
@@ -112,6 +114,18 @@ def install_platform_workspace(
         return ctx
 
     return create
+
+
+@pytest.fixture
+def installed_lockfile_environments(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Record execution while retaining real empty-lock preparation."""
+    installed: list[str] = []
+
+    def execute(plan: LockfileInstallPlan) -> None:
+        installed.append(plan.prefix.name)
+
+    monkeypatch.setattr(LockfileInstallPlan, "execute", execute)
+    return installed
 
 
 @pytest.fixture

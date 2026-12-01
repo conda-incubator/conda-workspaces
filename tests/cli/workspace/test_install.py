@@ -22,7 +22,7 @@ from conda_workspaces.exceptions import (
     LockfileNotFoundError,
     LockfileStaleError,
 )
-from conda_workspaces.lockfile import CondaLockLoader
+from conda_workspaces.lockfile import CondaLockLoader, LockfileInstallPlan
 from conda_workspaces.models import LockfileStatus
 
 from ..conftest import make_args
@@ -31,6 +31,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
     from os import PathLike
     from pathlib import Path
+    from typing import Any
 
     from conda.models.records import PackageCacheRecord
     from rich.console import Console
@@ -82,7 +83,28 @@ def write_stub_lockfile() -> Callable[[Path], None]:
     """Return a writer for minimal lockfiles used with replaced installers."""
 
     def write(workspace: Path) -> None:
-        (workspace / "conda.lock").write_text(_RENDERED_LOCK, encoding="utf-8")
+        config, ctx = workspace_context_from_args(
+            make_args(_DEFAULTS, manifest_file=workspace / "pixi.toml")
+        )
+        (workspace / "conda.lock").write_text(
+            json.dumps(
+                {
+                    "version": 1,
+                    "environments": {
+                        name: {
+                            "channels": [],
+                            "packages": {
+                                platform: []
+                                for platform in config.platforms or (ctx.platform,)
+                            },
+                        }
+                        for name in config.environments
+                    },
+                    "packages": [],
+                }
+            ),
+            encoding="utf-8",
+        )
 
     return write
 
@@ -118,10 +140,29 @@ def test_install_skips_environments_for_other_platforms(
     ) -> None:
         events.append((phase, name))
 
-    for module in ("install", "sync"):
-        replace_lockfile_install_plan(
-            f"conda_workspaces.cli.workspace.{module}", record_install
-        )
+    if mode == "frozen":
+        original_prepare = LockfileInstallPlan.prepare
+
+        def prepare(
+            cls: type[LockfileInstallPlan],
+            ctx: WorkspaceContext,
+            name: str,
+            **kwargs: Any,
+        ) -> LockfileInstallPlan:
+            plan = original_prepare(ctx, name, **kwargs)
+            events.append(("prepare", name))
+            return plan
+
+        def execute(plan: LockfileInstallPlan) -> None:
+            events.append(("execute", plan.prefix.name))
+
+        monkeypatch.setattr(LockfileInstallPlan, "prepare", classmethod(prepare))
+        monkeypatch.setattr(LockfileInstallPlan, "execute", execute)
+    else:
+        for module in ("install", "sync"):
+            replace_lockfile_install_plan(
+                f"conda_workspaces.cli.workspace.{module}", record_install
+            )
 
     def render_lockfile(
         ctx: WorkspaceContext,
@@ -181,7 +222,7 @@ def test_install_skips_environments_for_other_platforms(
 @pytest.mark.parametrize(
     "environment", ["restricted", None], ids=["explicit", "none-compatible"]
 )
-def test_install_rejects_unavailable_environments_before_lock_access(
+def test_install_rejects_unavailable_environments(
     install_platform_workspace: Callable[..., WorkspaceContext],
     snapshot_tree: SnapshotTree,
     platform: str,
@@ -189,7 +230,6 @@ def test_install_rejects_unavailable_environments_before_lock_access(
     environment: str | None,
 ) -> None:
     ctx = install_platform_workspace(platform, platforms=("linux-64",))
-    (ctx.root / "conda.lock").unlink()
     before = snapshot_tree(ctx.root)
 
     with pytest.raises(
@@ -204,14 +244,148 @@ def test_install_rejects_unavailable_environments_before_lock_access(
             )
         )
 
-    if environment is not None:
-        assert environment in caught.value.error_message
+    if environment is not None or requested_platform is not None:
+        assert (environment or "default") in caught.value.error_message
         assert any("linux-64" in hint for hint in caught.value.hints)
     else:
         assert "no workspace environments" in caught.value.error_message.lower()
     if requested_platform is not None:
         assert "Did you mean 'linux-aarch64'?" in caught.value.hints
-    assert snapshot_tree(ctx.root) == before
+    after = snapshot_tree(ctx.root)
+    assert all(after.get(path) == content for path, content in before.items())
+    assert not ctx.envs_dir.exists()
+
+
+@pytest.mark.parametrize("environment", [None, "restricted"], ids=["all", "explicit"])
+def test_install_frozen_uses_lock_targets_after_manifest_restricts_platforms(
+    install_platform_workspace: Callable[..., WorkspaceContext],
+    installed_lockfile_environments: list[str],
+    environment: str | None,
+) -> None:
+    native = conda_context._native_subdir()
+    other = "win-64" if native == "linux-64" else "linux-64"
+    install_platform_workspace(
+        native,
+        platforms=(other,),
+        manifest_extra="[environments]\ndefault = []\nrestricted = []\n",
+        locked_targets={"default": (native,), "restricted": (native,)},
+    )
+
+    assert (
+        execute_install(make_args(_DEFAULTS, frozen=True, environment=environment)) == 0
+    )
+
+    assert installed_lockfile_environments == (
+        ["restricted"] if environment else ["default", "restricted"]
+    )
+
+
+def test_install_frozen_skips_unsupported_lock_targets_after_manifest_broadens(
+    install_platform_workspace: Callable[..., WorkspaceContext],
+    installed_lockfile_environments: list[str],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    native = conda_context._native_subdir()
+    other = "win-64" if native == "linux-64" else "linux-64"
+    install_platform_workspace(
+        native,
+        platforms=(native, other),
+        manifest_extra="[environments]\ndefault = []\nrestricted = []\n",
+        locked_targets={"default": (native,), "restricted": (other,)},
+    )
+
+    assert execute_install(make_args(_DEFAULTS, frozen=True)) == 0
+
+    assert installed_lockfile_environments == ["default"]
+    output = capsys.readouterr().out
+    assert "Skipping restricted environment" in output
+    assert native in output
+
+
+@pytest.mark.parametrize("environment", [None, "restricted"], ids=["all", "explicit"])
+def test_install_frozen_rejects_unavailable_lock_targets(
+    install_platform_workspace: Callable[..., WorkspaceContext],
+    installed_lockfile_environments: list[str],
+    environment: str | None,
+) -> None:
+    native = conda_context._native_subdir()
+    other = "win-64" if native == "linux-64" else "linux-64"
+    install_platform_workspace(
+        native,
+        platforms=(native, other),
+        manifest_extra="[environments]\ndefault = []\nrestricted = []\n",
+        locked_targets={"default": (other,), "restricted": (other,)},
+    )
+
+    with pytest.raises(CondaWorkspacesError, match=native) as caught:
+        execute_install(make_args(_DEFAULTS, frozen=True, environment=environment))
+
+    assert installed_lockfile_environments == []
+    if environment:
+        assert environment in caught.value.error_message
+    else:
+        assert "no workspace environments" in caught.value.error_message.lower()
+
+
+@pytest.mark.parametrize(
+    "invalid_lock", ["missing", "missing-environment", "corrupt-environment"]
+)
+def test_install_frozen_does_not_skip_missing_or_corrupt_locks(
+    install_platform_workspace: Callable[..., WorkspaceContext],
+    installed_lockfile_environments: list[str],
+    invalid_lock: str,
+) -> None:
+    native = conda_context._native_subdir()
+    other = "win-64" if native == "linux-64" else "linux-64"
+    ctx = install_platform_workspace(
+        native,
+        platforms=(other,) if invalid_lock == "missing" else (native, other),
+        manifest_extra=(
+            f'[feature.restricted]\nplatforms = ["{other}"]\n'
+            '[environments]\ndefault = []\nrestricted = ["restricted"]\n'
+        ),
+        locked_targets={"default": (native,), "restricted": (other,)},
+    )
+    path = ctx.root / "conda.lock"
+    if invalid_lock == "missing":
+        path.unlink()
+    else:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if invalid_lock == "missing-environment":
+            del data["environments"]["restricted"]
+        else:
+            data["environments"]["restricted"]["packages"] = []
+        path.write_text(json.dumps(data), encoding="utf-8")
+
+    with pytest.raises(LockfileNotFoundError):
+        execute_install(make_args(_DEFAULTS, frozen=True))
+
+    assert installed_lockfile_environments == []
+
+
+@pytest.mark.parametrize("mode", ["frozen", "locked"], ids=["frozen", "locked"])
+def test_install_explicit_platform_does_not_skip_other_environments(
+    install_platform_workspace: Callable[..., WorkspaceContext],
+    installed_lockfile_environments: list[str],
+    capsys: pytest.CaptureFixture[str],
+    mode: str,
+) -> None:
+    native = conda_context._native_subdir()
+    other = "win-64" if native == "linux-64" else "linux-64"
+    install_platform_workspace(
+        native,
+        platforms=(native, other),
+        manifest_extra=(
+            f'[feature.restricted]\nplatforms = ["{other}"]\n'
+            '[environments]\ndefault = []\nrestricted = ["restricted"]\n'
+        ),
+    )
+
+    with pytest.raises(CondaWorkspacesError, match=native):
+        execute_install(make_args(_DEFAULTS, platform=native, **{mode: True}))
+
+    assert installed_lockfile_environments == []
+    assert "Skipping" not in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(
@@ -633,7 +807,7 @@ def test_install_frozen_uses_one_lock_snapshot_for_all_environments(
         ("test", False),
     ]
     assert all(data is snapshots[0][2] for _, _, data in snapshots)
-    assert snapshots[0][2]._data["environments"] == {}
+    assert set(snapshots[0][2]._data["environments"]) == {"default", "test"}
 
 
 def test_install_prevalidates_all_environments_before_mutation(
