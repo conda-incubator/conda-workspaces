@@ -8,7 +8,7 @@ Wait /\)/
 Type `set -e -o pipefail && export PS1="$DEMO_PS1"`
 Enter
 Wait /\$/
-Type `python -m conda_ship.cli build --help | grep -q -- --source-lock`
+Type `conda ship build --help | grep -q -- --source-lock`
 Enter
 Wait /\$/
 Type `DEMO_SOURCE="$PWD/examples/ship" && DEMO_DIR=$(mktemp -d /tmp/workspace-ship-demo.XXXXXX)`

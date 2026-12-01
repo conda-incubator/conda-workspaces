@@ -56,12 +56,13 @@ The `image` demo also requires a running Linux Docker daemon with Buildx and net
 
 The `ship` demos require conda-ship 0.11.1 or later, installed in the dev environment. They use the committed lockfile from `examples/ship` on Linux x86-64 or Apple Silicon. `ship-bundle` also needs `tar` with Zstandard support. The recordings omit build and installation waits. Each uses a new temporary directory and fresh runtime prefixes, and leaves its artifacts and logs there for inspection. VHS also writes screen transcripts under `docs/_build`.
 
-To record with a local conda-ship checkout, build its `cs` and `cs-template` release binaries, then set these variables before running VHS:
+To record with native binaries from a local conda-ship checkout, keep the Python adapter installed in the dev environment, build the checkout's `cs` and `cs-template` release binaries, then select the builder before running VHS:
 
 ```bash
-export PYTHONPATH="/path/to/conda-ship/python${PYTHONPATH:+:$PYTHONPATH}"
 export CONDA_SHIP_EXECUTABLE="/path/to/conda-ship/target/release/cs"
 ```
+
+The installed Python adapter launches the selected native binary. `conda workspace ship` runs that adapter in isolated Python mode, which ignores `PYTHONPATH`.
 
 ## Regenerating demos
 
