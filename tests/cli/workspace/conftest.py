@@ -95,7 +95,7 @@ def record_ship_builder(
 
         def run(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
             calls.append(list(args))
-            assert args[:4] == [sys.executable, "-m", "conda_ship.cli", "build"]
+            assert args[:5] == [sys.executable, "-I", "-m", "conda_ship.cli", "build"]
             assert not kwargs.get("shell")
             if execution_error is not None:
                 raise execution_error

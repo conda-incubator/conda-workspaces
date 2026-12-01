@@ -113,6 +113,7 @@ def execute_ship(args: argparse.Namespace, *, console: Console | None = None) ->
 
     command = [
         sys.executable,
+        "-I",
         "-m",
         "conda_ship.cli",
         "build",

@@ -103,7 +103,7 @@ def test_ship_delegates_without_solving_or_changing_inputs(
 
     assert execute_workspace(args) == 0
     assert len(calls) == 1
-    assert calls[0][4:] == [
+    assert calls[0][5:] == [
         "--manifest",
         config.manifest_path,
         "--source-lock",
@@ -136,10 +136,16 @@ def test_ship_delegates_without_solving_or_changing_inputs(
 
 
 @pytest.mark.usefixtures("reset_conda_context")
-def test_ship_builds_with_installed_conda_ship(
+@pytest.mark.parametrize("dry_run", [False, True], ids=["build", "preview"])
+@pytest.mark.parametrize(
+    "shadow_source", [None, "cwd", "pythonpath"], ids=["installed", "cwd", "pythonpath"]
+)
+def test_ship_uses_installed_conda_ship(
     native_ship_workspace: Path,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
+    dry_run: bool,
+    shadow_source: str | None,
 ) -> None:
     if sys.version_info < (3, 11):
         pytest.skip("conda-ship requires Python 3.11 or later")
@@ -148,6 +154,20 @@ def test_ship_builds_with_installed_conda_ship(
     monkeypatch.delenv("CONDA_SHIP_EXECUTABLE", raising=False)
     monkeypatch.delenv("CONDA_SHIP_TEMPLATE", raising=False)
     root = native_ship_workspace
+    monkeypatch.chdir(root)
+    marker = root / "shadow-imported"
+    if shadow_source is not None:
+        shadow_root = root if shadow_source == "cwd" else root / "injected"
+        package = shadow_root / "conda_ship"
+        package.mkdir(parents=True)
+        (package / "__init__.py").write_text(
+            "from pathlib import Path\n"
+            f"Path({str(marker)!r}).write_text('imported', encoding='utf-8')\n",
+            encoding="utf-8",
+        )
+        (package / "cli.py").write_text("raise SystemExit(23)\n", encoding="utf-8")
+        if shadow_source == "pythonpath":
+            monkeypatch.setenv("PYTHONPATH", str(shadow_root))
     manifest = root / "conda.toml"
     lock = root / "conda.lock"
     before = manifest.read_bytes(), lock.read_bytes()
@@ -166,19 +186,25 @@ def test_ship_builds_with_installed_conda_ship(
             "--artifact-layout",
             "online",
             "--json",
+            *(["--dry-run"] if dry_run else []),
         ]
     )
 
-    assert execute_workspace(args) == 0
+    result = execute_workspace(args)
+    assert not marker.exists()
+    assert result == 0
 
     assert json.loads(capfd.readouterr().out) == {
         "success": True,
         "environment": "default",
         "platform": conda_context.subdir,
         "output": str(output),
-        "dry_run": False,
+        "dry_run": dry_run,
     }
     assert (manifest.read_bytes(), lock.read_bytes()) == before
+    if dry_run:
+        assert not output.exists()
+        return
     executable = "ship-smoke.exe" if sys.platform == "win32" else "ship-smoke"
     assert (output / executable).is_file()
     for suffix in ("info.json", "sha256", "runtime.lock", "packages.txt", "cdx.json"):

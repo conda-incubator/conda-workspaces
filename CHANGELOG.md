@@ -15,6 +15,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixed
 
+- Run conda-ship in isolated Python mode so workspace files and `PYTHONPATH`
+  cannot replace the installed builder. (#194)
 - Preserve PyPI dependency extras when constructing conda MatchSpecs.
 
 ## 0.12.0 — 2026-10-20
