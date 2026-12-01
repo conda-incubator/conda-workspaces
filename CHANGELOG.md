@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+### Added
+
+- Added Python 3.15 support.
+
+### Fixed
+
+- Preserve PyPI dependency extras when constructing conda MatchSpecs.
+
 ## 0.12.0 — 2026-10-20
 
 ### Added
