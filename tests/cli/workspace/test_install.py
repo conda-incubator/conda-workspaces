@@ -222,12 +222,14 @@ def test_install_skips_environments_for_other_platforms(
 @pytest.mark.parametrize(
     "environment", ["restricted", None], ids=["explicit", "none-compatible"]
 )
+@pytest.mark.parametrize("frozen", [False, True], ids=["manifest", "frozen"])
 def test_install_rejects_unavailable_environments(
     install_platform_workspace: Callable[..., WorkspaceContext],
     snapshot_tree: SnapshotTree,
     platform: str,
     requested_platform: str | None,
     environment: str | None,
+    frozen: bool,
 ) -> None:
     ctx = install_platform_workspace(platform, platforms=("linux-64",))
     before = snapshot_tree(ctx.root)
@@ -238,7 +240,8 @@ def test_install_rejects_unavailable_environments(
         execute_install(
             make_args(
                 _DEFAULTS,
-                frozen=True,
+                frozen=frozen,
+                locked=not frozen and requested_platform is not None,
                 environment=environment,
                 platform=requested_platform,
             )
@@ -246,9 +249,9 @@ def test_install_rejects_unavailable_environments(
 
     if environment is not None or requested_platform is not None:
         assert (environment or "default") in caught.value.error_message
-        assert any("linux-64" in hint for hint in caught.value.hints)
     else:
         assert "no workspace environments" in caught.value.error_message.lower()
+    assert any("linux-64" in hint for hint in caught.value.hints)
     if requested_platform is not None:
         assert "Did you mean 'linux-aarch64'?" in caught.value.hints
     after = snapshot_tree(ctx.root)
