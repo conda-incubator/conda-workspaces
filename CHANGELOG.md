@@ -6,27 +6,40 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+## 0.13.0 — 2026-12-01
+
 ### Added
 
-- Added `--version` to `cw`, `ct`, `conda workspace`, and `conda task`. (#218)
-- Added Python 3.15 support.
 - Added `conda workspace ship` to build native launchers from a selected locked
   workspace environment through conda-ship 0.11.1 or later, with online,
   external, and embedded package layouts. (#194)
+- Added archive-URL quickstart to restore a workspace, install its selected
+  locked environment, and open a shell without solving again. (#214)
+- Added HTTP and HTTPS archive and receipt sources to `unarchive` and
+  `WorkspaceArchive.open_source()`, with receipt verification and JSON
+  results. (#213)
+- Added `--version` to `cw`, `ct`, `conda workspace`, and `conda task`. (#224)
+- Added Python 3.15 support. (#223)
 
 ### Changed
 
 - Raised the minimum Python version to 3.11 to match conda-spawn 0.3.0
-  on conda-forge.
+  on conda-forge. (#228)
+- Require conda-lockfiles 0.2.1 or later. (#222)
 
 ### Fixed
 
+- Recognize PyPI wheel URLs from the conda-pypi channel and preserve their
+  solved package names, builds, and build numbers in workspace locks.
+  Regenerate older wheel-containing locks that lack this metadata with
+  `conda workspace lock`. (#222)
 - Require conda-spawn 0.3.0 or later so `conda` commands work in workspace
   shells started from initialized POSIX and Windows PowerShell sessions.
-  This also includes the cmd.exe activation fix for newer conda versions. (#205)
-- Preserve line breaks in CLI errors while escaping terminal controls. (#217)
+  This also includes the cmd.exe activation fix for newer conda versions.
+  (#205, #228)
+- Preserve line breaks in CLI errors while escaping terminal controls. (#225)
 - Use workspace channels and channel priority when building local path
-  dependencies. (#220)
+  dependencies. (#227)
 - Install all environments that support the host platform with
   `conda workspace install`, warning about platform exclusions. Unsupported
   explicit `-e` or `--platform` selections fail with supported-platform hints,
@@ -38,9 +51,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
   mappings required for empty or noarch-only named targets. Apply manifest
   activation settings and local path dependencies only when the manifest target
   has the same operating system and architecture as the locked packages. (#226)
+- Preserve PyPI dependency extras when constructing conda MatchSpecs. (#223)
+
+### Security
+
+- Resolve shell executables outside the workspace and reject workspace paths
+  that conda cannot safely quote during activation. (#214)
 - Run conda-ship in isolated Python mode so workspace files and `PYTHONPATH`
   cannot replace the installed builder. (#194)
-- Preserve PyPI dependency extras when constructing conda MatchSpecs.
 
 ## 0.12.0 — 2026-10-20
 
