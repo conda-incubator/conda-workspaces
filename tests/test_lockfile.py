@@ -42,6 +42,7 @@ from conda_workspaces.exceptions import (
     LockfileMergeError,
     LockfileNotFoundError,
     LockfileStaleError,
+    PlatformError,
     SolveError,
 )
 from conda_workspaces.export import multiplatform_export
@@ -1725,6 +1726,147 @@ def test_wheel_lockfile_reconstructs_shared_artifact_for_each_platform(
         assert record.name == "example"
         assert record.subdir == platform
         assert loader.package_platform_for(target) == platform
+
+
+@pytest.fixture
+def locked_targets() -> Callable[[dict[str, tuple[str, ...]]], CondaLockLoader]:
+    """Build target records with real conda URLs and no package downloads."""
+
+    def create(targets: dict[str, tuple[str, ...]]) -> CondaLockLoader:
+        records: dict[str, dict[str, str]] = {}
+        packages: dict[str, list[dict[str, str]]] = {}
+        for target, subdirs in targets.items():
+            packages[target] = []
+            for subdir in subdirs:
+                url = (
+                    f"https://conda.anaconda.org/conda-forge/{subdir}/probe-1.0-0.conda"
+                )
+                records[url] = {"conda": url, "sha256": "a" * 64}
+                packages[target].append({"conda": url})
+        return CondaLockLoader(
+            LOCKFILE_NAME,
+            data={
+                "version": 1,
+                "environments": {
+                    "default": {
+                        "channels": [{"url": "https://conda.anaconda.org/conda-forge"}],
+                        "packages": packages,
+                    }
+                },
+                "packages": list(records.values()),
+            },
+        )
+
+    return create
+
+
+@pytest.mark.parametrize(
+    "targets, mappings, expected",
+    [
+        ({"linux-64": (), "new-target": ()}, {"new-target": "linux-64"}, "linux-64"),
+        ({"old-target": ("linux-64",)}, {}, "old-target"),
+        ({"old-target": ("linux-64",)}, {"old-target": "win-64"}, "old-target"),
+        ({"old-target": ("noarch",)}, {"old-target": "linux-64"}, "old-target"),
+        ({"old-target": ()}, {"old-target": "linux-64"}, "old-target"),
+        ({"second": ("linux-64",), "first": ("linux-64",)}, {}, "first"),
+    ],
+    ids=["exact-host", "removed-name", "remapped-name", "noarch", "empty", "ordered"],
+)
+def test_locked_platform_selection_uses_record_subdir(
+    locked_targets: Callable[[dict[str, tuple[str, ...]]], CondaLockLoader],
+    targets: dict[str, tuple[str, ...]],
+    mappings: dict[str, str],
+    expected: str,
+) -> None:
+    loader = locked_targets(targets)
+
+    assert loader.resolve_platform_for("linux-64", platform_subdirs=mappings) == (
+        expected,
+        "linux-64",
+    )
+
+
+@pytest.mark.parametrize(
+    "targets, error",
+    [
+        ({"win-64": ("win-64",)}, PlatformError),
+        ({"unknown": ()}, LockfileIntegrityError),
+        ({"unknown": ("noarch",)}, LockfileIntegrityError),
+        ({"mixed": ("linux-64", "win-64")}, LockfileIntegrityError),
+    ],
+    ids=["unsupported", "unknown-empty", "unknown-noarch", "mixed-subdirs"],
+)
+def test_locked_platform_selection_distinguishes_unsupported_and_invalid(
+    locked_targets: Callable[[dict[str, tuple[str, ...]]], CondaLockLoader],
+    targets: dict[str, tuple[str, ...]],
+    error: type[Exception],
+) -> None:
+    loader = locked_targets(targets)
+
+    with pytest.raises(error):
+        loader.resolve_platform_for("linux-64")
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    ["missing-environment", "missing-record", "external-ref", "wrong-metadata"],
+)
+def test_locked_platform_selection_does_not_skip_invalid_targets(
+    locked_targets: Callable[[dict[str, tuple[str, ...]]], CondaLockLoader],
+    mutation: str,
+) -> None:
+    loader = locked_targets({"foreign": ("win-64",)})
+    data = loader._data
+    if mutation == "missing-environment":
+        data["environments"].clear()
+    elif mutation == "missing-record":
+        data["packages"].clear()
+    elif mutation == "external-ref":
+        data["environments"]["default"]["packages"]["foreign"] = [{"pypi": "bad"}]
+    else:
+        data["packages"][0]["subdir"] = "linux-64"
+
+    with pytest.raises((ValueError, LockfileIntegrityError)):
+        loader.resolve_platform_for("linux-64")
+
+
+@pytest.mark.parametrize("scope", ["targets", "environments"])
+@pytest.mark.parametrize(
+    "limit, value, match",
+    [
+        ("MAX_LOCKFILE_BATCH_TARGETS", 2, "target count"),
+        ("MAX_LOCKFILE_BATCH_PACKAGE_REFS", 2, "package references"),
+        ("MAX_LOCKFILE_BATCH_EXPANDED_ITEMS", 100, "expanded collection items"),
+    ],
+    ids=["target-count", "package-refs", "expanded-records"],
+)
+def test_locked_platform_selection_bounds_total_work(
+    locked_targets: Callable[[dict[str, tuple[str, ...]]], CondaLockLoader],
+    monkeypatch: pytest.MonkeyPatch,
+    scope: str,
+    limit: str,
+    value: int,
+    match: str,
+) -> None:
+    monkeypatch.setattr(lockfile_module, limit, value)
+    loader = locked_targets(
+        {
+            f"foreign-{index}": ("win-64",)
+            for index in range(4 if scope == "targets" else 1)
+        }
+    )
+    data = loader._data
+    data["packages"][0]["depends"] = [f"dependency-{index} >=1" for index in range(40)]
+    if scope == "environments":
+        environment = data["environments"]["default"]
+        data["environments"] = {f"env-{index}": environment for index in range(4)}
+
+    with pytest.raises(LockfileIntegrityError, match=match):
+        for name in data["environments"]:
+            try:
+                loader.resolve_platform_for("linux-64", name)
+            except PlatformError:
+                pass
 
 
 @pytest.mark.parametrize(
@@ -3468,12 +3610,14 @@ def test_install_from_lockfile_errors(
         install_from_lockfile(ctx, env_name)
 
 
+@pytest.mark.parametrize("use_locked_platform", [False, True], ids=["manifest", "lock"])
 @pytest.mark.parametrize("platform", [None, "linux-special"], ids=["native", "named"])
 def test_lockfile_install_resolves_target_dependencies_before_preflight(
     tmp_path: Path,
     workspace_ctx_factory: Callable[..., WorkspaceContext],
     monkeypatch: pytest.MonkeyPatch,
     platform: str | None,
+    use_locked_platform: bool,
 ) -> None:
     ctx = workspace_ctx_factory()
     ctx.config.platforms.append("linux-special")
@@ -3502,7 +3646,11 @@ def test_lockfile_install_resolves_target_dependencies_before_preflight(
     monkeypatch.setattr("conda.misc.get_package_records_from_explicit", lambda urls: [])
 
     plan = LockfileInstallPlan.prepare(
-        ctx, "default", platform=platform, lockfile_data=data
+        ctx,
+        "default",
+        platform=platform,
+        lockfile_data=data,
+        use_locked_platform=use_locked_platform,
     )
 
     selected = platform or "linux-64"
@@ -3514,9 +3662,11 @@ def test_lockfile_install_resolves_target_dependencies_before_preflight(
     assert not plan.prefix.exists()
 
 
+@pytest.mark.parametrize("use_locked_platform", [False, True], ids=["manifest", "lock"])
 def test_lockfile_install_rejects_foreign_platform_before_fetch(
     workspace_ctx_factory: Callable[..., WorkspaceContext],
     monkeypatch: pytest.MonkeyPatch,
+    use_locked_platform: bool,
 ) -> None:
     ctx = workspace_ctx_factory()
     monkeypatch.setattr(conda_context, "_native_subdir", lambda: "osx-arm64")
@@ -3527,9 +3677,70 @@ def test_lockfile_install_rejects_foreign_platform_before_fetch(
 
     with pytest.raises(CondaWorkspacesError, match="Cannot install platform"):
         LockfileInstallPlan.prepare(
-            ctx, "default", platform="linux-64", lockfile_data={"version": 1}
+            ctx,
+            "default",
+            platform="linux-64",
+            lockfile_data={"version": 1},
+            use_locked_platform=use_locked_platform,
         )
     assert not ctx.env_prefix("default").exists()
+
+
+@pytest.mark.parametrize(
+    "target, platforms, mappings, keep_manifest_metadata",
+    [
+        ("linux-64", ["win-64"], {}, False),
+        ("linux-64", ["replacement"], {"replacement": "linux-64"}, True),
+        ("old-target", ["win-64"], {}, False),
+        ("old-target", ["old-target"], {"old-target": "win-64"}, False),
+    ],
+    ids=["removed-host", "remapped-host", "removed-name", "remapped-name"],
+)
+def test_lockfile_install_keeps_locked_target_when_manifest_changes(
+    locked_targets: Callable[[dict[str, tuple[str, ...]]], CondaLockLoader],
+    workspace_ctx_factory: Callable[..., WorkspaceContext],
+    monkeypatch: pytest.MonkeyPatch,
+    target: str,
+    platforms: list[str],
+    mappings: dict[str, str],
+    keep_manifest_metadata: bool,
+) -> None:
+    ctx = workspace_ctx_factory()
+    ctx.config.platforms = platforms
+    ctx.config.platform_subdirs = mappings
+    feature = ctx.config.features["default"]
+    feature.activation_env = {
+        "SOURCE_PLATFORM": ctx.config.platform_subdir(platforms[0])
+    }
+    feature.target_conda_dependencies = {
+        "linux-64": {"python": MatchSpec("python >=3.11")},
+        "win-64": {"python": MatchSpec("python >=3.12")},
+    }
+    loader = locked_targets({target: ("linux-64",)})
+    selected: list[tuple[str, str | None]] = []
+    original_specs = loader.explicit_package_specs_for
+
+    def explicit_specs(
+        platform: str, name: str, *, package_platform: str | None = None
+    ) -> list[str]:
+        selected.append((platform, package_platform))
+        return original_specs(platform, name, package_platform=package_platform)
+
+    monkeypatch.setattr(loader, "explicit_package_specs_for", explicit_specs)
+    monkeypatch.setattr("conda.misc.get_package_records_from_explicit", lambda urls: [])
+
+    plan = LockfileInstallPlan.prepare(
+        ctx, "default", lockfile_loader=loader, use_locked_platform=True
+    )
+
+    assert selected == [(target, "linux-64")]
+    assert (plan.resolved is not None) is keep_manifest_metadata
+    if plan.resolved is not None:
+        assert plan.resolved.activation_env == {"SOURCE_PLATFORM": "linux-64"}
+        assert plan.requested_specs == ["python[version='>=3.11']"]
+    else:
+        assert plan.requested_specs is None
+    assert not plan.prefix.exists()
 
 
 @pytest.mark.parametrize(

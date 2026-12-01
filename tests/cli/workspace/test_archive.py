@@ -999,6 +999,7 @@ platforms = ["{platform}"]
         "platform": None,
         "replace_existing": False,
         "target_prefix_override": expected_override,
+        "use_locked_platform": False,
     }
 
 
