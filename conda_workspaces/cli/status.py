@@ -132,13 +132,15 @@ def _class_name_to_label(cls_name: str) -> str:
 
 
 def _format_error_message(exc: Exception) -> str:
-    """Extract a human-readable error message from an exception."""
+    """Escape an exception message for the console while preserving newlines."""
     error_message = getattr(exc, "error_message", None)
     if error_message:
-        return redact_url_text(str(error_message))
-    label = _class_name_to_label(type(exc).__name__)
-    detail = redact_url_text(str(exc))
-    return f"{label}: {detail}" if detail else label
+        message = redact_url_text(str(error_message))
+    else:
+        label = _class_name_to_label(type(exc).__name__)
+        detail = redact_url_text(str(exc))
+        message = f"{label}: {detail}" if detail else label
+    return escape_for_console(message, preserve_newlines=True)
 
 
 def print_error(
@@ -166,7 +168,7 @@ def print_error(
             msg = _format_error_message(inner)
             if msg not in seen:
                 seen.add(msg)
-                console.print(f"[bold red]Error:[/bold red] {escape_for_console(msg)}")
+                console.print(f"[bold red]Error:[/bold red] {msg}")
                 for hint in getattr(inner, "hints", []):
                     console.print(
                         "[bold cyan]Hint:[/bold cyan] "
@@ -175,7 +177,7 @@ def print_error(
                     )
     else:
         msg = _format_error_message(exc)
-        console.print(f"[bold red]Error:[/bold red] {escape_for_console(msg)}")
+        console.print(f"[bold red]Error:[/bold red] {msg}")
         for hint in getattr(exc, "hints", []):
             console.print(
                 "[bold cyan]Hint:[/bold cyan] "

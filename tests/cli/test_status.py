@@ -5,7 +5,7 @@ from __future__ import annotations
 from io import StringIO
 
 import pytest
-from conda.exceptions import CondaError, CondaMultiError
+from conda.exceptions import CondaError, CondaMultiError, PackagesNotFoundError
 from rich.console import Console
 
 from conda_workspaces.cli import status
@@ -133,15 +133,75 @@ def test_print_error_preserves_recovery_command(multi: bool) -> None:
     assert f"Hint: {command}\n" in output.getvalue()
 
 
-def test_print_error_conda_exception(capsys):
-    exc = CondaError("something went wrong")
+@pytest.mark.parametrize(
+    ("exc", "label", "detail"),
+    [
+        (CondaError("something went wrong"), "conda:", "something went wrong"),
+        (
+            PackagesNotFoundError(
+                ["missing-package=1"], ["https://example.test/channel"]
+            ),
+            "packages not found:",
+            "\n\n  - missing-package=1\n\n",
+        ),
+    ],
+    ids=["generic", "packages-not-found"],
+)
+def test_print_error_conda_exception(
+    capsys: pytest.CaptureFixture[str], exc: Exception, label: str, detail: str
+) -> None:
     console = Console(stderr=True, highlight=False, force_terminal=False)
     print_error(console, exc)
     captured = capsys.readouterr()
     assert "Error:" in captured.err
-    assert "conda:" in captured.err
-    assert "something went wrong" in captured.err
+    assert label in captured.err
+    assert detail in captured.err
+    assert r"\x0a" not in captured.err
     assert "Hint:" not in captured.err
+
+
+@pytest.mark.parametrize("structured", [False, True], ids=["conda", "workspace"])
+@pytest.mark.parametrize("multi", [False, True], ids=["single", "multi"])
+@pytest.mark.parametrize(
+    "markup",
+    [
+        "[red]example[/red]",
+        "[bold\n]example[/bold\n]",
+        "[link=https://example.invalid\n]example[/link\n]",
+    ],
+    ids=["single-line-tag", "multiline-tag", "multiline-link"],
+)
+def test_print_error_preserves_newlines_and_escapes_other_controls(
+    structured: bool, multi: bool, markup: str
+) -> None:
+    message = f"Missing packages:\n\n  - {markup}\n"
+    message += r"literal \x0a" + "\r\t\x1b[2J\x00\x85"
+    error: Exception = (
+        CondaWorkspacesError(message) if structured else CondaError(message)
+    )
+    if multi:
+        error = CondaMultiError([error])
+    output = StringIO()
+
+    print_error(
+        Console(
+            file=output,
+            width=120,
+            highlight=False,
+            force_terminal=True,
+            color_system="truecolor",
+            no_color=False,
+        ),
+        error,
+    )
+
+    rendered = output.getvalue()
+    assert f"Missing packages:\n\n  - {markup}\n" in rendered
+    assert r"literal \x0a\x0d\x09\x1b[2J\x00\x85" in rendered
+    assert rendered.count(r"\x0a") == 1
+    assert not any(char in rendered for char in "\r\t\x00\x85")
+    assert "\x1b[2J" not in rendered
+    assert "\x1b]8" not in rendered
 
 
 def test_print_error_multi_error_dedup(capsys):
