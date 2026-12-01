@@ -476,7 +476,12 @@ def _install_path_deps(
             escape_for_console(source_path),
         )
         try:
-            with tempfile.TemporaryDirectory("conda-pypi") as output_dir:
+            with (
+                conda_context._override("_channels", tuple(resolved.channels)),
+                conda_context._override("use_local", False),
+                _channel_priority_override(resolved.channel_priority),
+                tempfile.TemporaryDirectory("conda-pypi") as output_dir,
+            ):
                 package = pypa_to_conda(
                     source_path,
                     distribution=distribution,

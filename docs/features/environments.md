@@ -172,8 +172,12 @@ To use PyPI dependencies you need:
   sharded repodata (requires the rattler solver)
 
 Local path dependencies (e.g. `path = "."`) are handled separately via
-`conda-pypi`'s build system after the main solve completes. Git and URL
-dependencies are parsed for pixi manifest compatibility but are not
+`conda-pypi`'s build system after the main solve completes. Builds use the
+workspace environment's channels and channel priority. Missing build
+requirements are installed into the target environment and can add or update
+packages there, including after a locked install.
+
+Git and URL dependencies are parsed for pixi manifest compatibility but are not
 installed yet. `conda workspace install` skips them with a warning. If
 `conda-pypi` is not installed, version-only PyPI dependencies are skipped
 with a warning, while local path dependencies raise an installation error.
@@ -229,7 +233,7 @@ system capabilities.
 ## Channel priority
 
 The workspace-level `channel-priority` setting overrides conda's global
-channel priority during solving:
+channel priority during solving and local path dependency builds:
 
 ```toml
 [workspace]
