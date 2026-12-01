@@ -6877,10 +6877,16 @@ def test_satisfiability_batch_reuses_channel_locations_for_rich_platforms(
 @pytest.fixture
 def multi_environment_lockfile(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> tuple[WorkspaceConfig, dict[str, Any]]:
-    """A valid lockfile sharing ordinary noarch packages across fifty targets."""
-    platforms = ["linux-64", "linux-aarch64", "osx-64", "osx-arm64", "win-64"]
-    names = ["default", *(f"env-{index}" for index in range(1, 10))]
+    """Keep shared metadata above the former batch limit after scaling down."""
+    monkeypatch.setattr(
+        lockfile_module,
+        "MAX_LOCKFILE_BATCH_EXPANDED_ITEMS",
+        lockfile_module.MAX_LOCKFILE_BATCH_EXPANDED_ITEMS // 1_000,
+    )
+    platforms = ["linux-64", "osx-arm64"]
+    names = ["default", "dev"]
     channel = "https://conda.anaconda.org/conda-forge"
     packages = [
         {
@@ -6893,7 +6899,7 @@ def multi_environment_lockfile(
             "license": "BSD-3-Clause",
             "size": 1024,
         }
-        for index in range(250)
+        for index in range(6)
     ]
     config = WorkspaceConfig(
         channels=[Channel(channel)],
