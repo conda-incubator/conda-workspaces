@@ -1599,6 +1599,7 @@ def test_wheel_lockfile_preserves_identity_and_satisfies_manifest(
                 name=original.name,
                 version=original.version,
                 build=original.build,
+                build_number=original.build_number,
                 channel="conda-pypi",
             )
         },
@@ -1624,6 +1625,23 @@ def test_wheel_lockfile_requires_solved_identity(
         metadata[field] = value
 
     with pytest.raises(ValueError, match="Regenerate the lockfile"):
+        CondaLockLoader.package_records_for_env_data(data, "default", "linux-64")
+
+
+@pytest.mark.parametrize("present", [False, True], ids=["missing", "null"])
+def test_wheel_lockfile_requires_build_number(
+    wheel_lockfile: tuple[dict[str, Any], PackageRecord], present: bool
+) -> None:
+    data, _ = wheel_lockfile
+    metadata = data["packages"][0]
+    if present:
+        metadata["build_number"] = None
+    else:
+        del metadata["build_number"]
+
+    with pytest.raises(
+        ValueError, match="missing build_number metadata.*Regenerate the lockfile"
+    ):
         CondaLockLoader.package_records_for_env_data(data, "default", "linux-64")
 
 

@@ -1677,7 +1677,12 @@ class CondaLockLoader(EnvironmentSpecBase):
                 and cls.url_matches_channel(package_url, (PYTHONHOSTED_URL_PREFIX,))
                 else Channel(package_url)
             )
-            build_number = metadata.get("build_number", 0)
+            build_number = metadata.get("build_number")
+            if build_number is None:
+                raise ValueError(
+                    f"Wheel package URL {package_url!r} is missing build_number "
+                    "metadata. Regenerate the lockfile"
+                )
         else:
             dist = Dist(package_url)
             identity = {
