@@ -3980,7 +3980,7 @@ def extract_archive(
             if not hasattr(tarfile, "data_filter"):
                 raise ArchiveError(
                     "Safe archive extraction requires Python's tar data filter.",
-                    hints=["Update to a current Python 3.10 patch release or newer."],
+                    hints=["Update to a current Python 3.11 patch release or newer."],
                 )
             extract_tar_members(tf, members, staged)
 

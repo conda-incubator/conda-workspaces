@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "conda-workspaces"
 description = "Multi-environment workspace management for conda, with pixi compatibility"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 readme = "README.md"
 license = "BSD-3-Clause"
 classifiers = [
@@ -13,7 +13,6 @@ classifiers = [
   "License :: OSI Approved :: BSD License",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3 :: Only",
-  "Programming Language :: Python :: 3.10",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
@@ -25,11 +24,11 @@ dependencies = [
   # These are required but only available via conda, not PyPI:
   # "conda >=26.3",
   # "conda-lockfiles >=0.2.1",  # shares rattler-lock v6 schema with conda.lock
-  # "conda-spawn >=0.1.0",
   #
   # These are optional (gracefully skipped when absent):
   # "conda-pypi >=0.9.0",         # PyPI dependency support
   # "conda-rattler-solver >=0.0.6",  # solver backend for PyPI deps
+  "conda-spawn >=0.3.0",
   "jinja2 >=3.0",
   "packaging >=21.0",
   "platformdirs >=3.0",
@@ -72,7 +71,7 @@ source = ["conda_workspaces"]
 branch = true
 
 [tool.ruff]
-target-version = "py310"
+target-version = "py311"
 exclude = ["conda_workspaces/_version.py"]
 
 [tool.ruff.lint]
@@ -99,19 +98,19 @@ addopts = "-ra -v"
 markers = ["integration: end-to-end workflow tests"]
 
 [tool.ty.environment]
-python-version = "3.10"
+python-version = "3.11"
 
 [tool.pixi.workspace]
 channels = ["conda-forge"]
 platforms = ["linux-64", "osx-64", "osx-arm64", "win-64", "linux-aarch64"]
 
 [tool.pixi.dependencies]
-python = ">=3.10"
+python = ">=3.11"
 conda = ">=26.3"
 conda-lockfiles = ">=0.2.1"
 conda-pypi = ">=0.9.0"
 conda-rattler-solver = ">=0.0.6"
-conda-spawn = ">=0.1.0"
+conda-spawn = ">=0.3.0"
 
 [tool.pixi.pypi-dependencies]
 conda-workspaces = { path = ".", editable = true }
@@ -147,9 +146,6 @@ conda-ship = ">=0.11.1"
 [tool.pixi.feature.ship-test.target.win-64.dependencies]
 conda-ship = ">=0.11.1"
 
-[tool.pixi.feature.py310.dependencies]
-python = "3.10.*"
-
 [tool.pixi.feature.py311.dependencies]
 python = "3.11.*"
 
@@ -178,7 +174,6 @@ sphinx-argparse = ">=0.4"
 [tool.pixi.environments]
 dev = {features = ["dev"], solve-group = "default"}
 test = {features = ["test", "ship-test"], solve-group = "default"}
-test-py310 = {features = ["test", "py310"], solve-group = "test-py310"}
 test-py311 = {features = ["test", "ship-test", "py311"], solve-group = "test-py311"}
 test-py312 = {features = ["test", "ship-test", "py312"], solve-group = "test-py312"}
 test-py313 = {features = ["test", "ship-test", "py313"], solve-group = "test-py313"}

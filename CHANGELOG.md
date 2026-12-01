@@ -14,8 +14,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
   workspace environment through conda-ship 0.11.1 or later, with online,
   external, and embedded package layouts. (#194)
 
+### Changed
+
+- Raised the minimum Python version to 3.11 to match conda-spawn 0.3.0
+  on conda-forge.
+
 ### Fixed
 
+- Require conda-spawn 0.3.0 or later so `conda` commands work in workspace
+  shells started from initialized POSIX and Windows PowerShell sessions.
+  This also includes the cmd.exe activation fix for newer conda versions. (#205)
 - Preserve line breaks in CLI errors while escaping terminal controls. (#217)
 - Use workspace channels and channel priority when building local path
   dependencies. (#220)
