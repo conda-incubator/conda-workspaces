@@ -5,6 +5,10 @@
 `conda ws` is a shorthand alias for `conda workspace`. Both forms
 accept the same subcommands, flags, and arguments.
 
+Use `cw --version` or `conda workspace --version` to print the installed
+conda-workspaces version. `ct --version` and `conda task --version` report
+the same package version. `-v` remains conda's verbosity option.
+
 ### Structured output
 
 Successful commands that advertise `--json` emit exactly one JSON

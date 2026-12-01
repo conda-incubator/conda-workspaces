@@ -23,6 +23,8 @@ from conda.common.constants import NULL
 from conda.exceptions import CondaError, CondaSystemExit, DryRunExit
 from conda.reporters import render
 
+from .. import __version__
+
 
 def _accept_json_silently(parser: argparse.ArgumentParser) -> None:
     """Accept ``--json`` on a side-effect subcommand without advertising it.
@@ -137,6 +139,9 @@ def generate_workspace_parser() -> argparse.ArgumentParser:
 def configure_workspace_parser(parser: argparse.ArgumentParser) -> None:
     """Set up ``conda workspace`` CLI with subcommands."""
     add_parser_help(parser)
+    parser.add_argument(
+        "--version", action="version", version=f"conda-workspaces {__version__}"
+    )
 
     parser.add_argument(
         "--file",
@@ -1335,6 +1340,9 @@ def generate_task_parser() -> argparse.ArgumentParser:
 def configure_task_parser(parser: argparse.ArgumentParser) -> None:
     """Set up ``conda task`` CLI with subcommands."""
     add_parser_help(parser)
+    parser.add_argument(
+        "--version", action="version", version=f"conda-workspaces {__version__}"
+    )
 
     parser.add_argument(
         "--file",
