@@ -16,6 +16,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixed
 
+- Preserve line breaks in CLI errors while escaping terminal controls. (#217)
 - Run conda-ship in isolated Python mode so workspace files and `PYTHONPATH`
   cannot replace the installed builder. (#194)
 - Preserve PyPI dependency extras when constructing conda MatchSpecs.
