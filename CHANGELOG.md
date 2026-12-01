@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- Added `--version` to `cw`, `ct`, `conda workspace`, and `conda task`. (#218)
 - Added Python 3.15 support.
 - Added `conda workspace ship` to build native launchers from a selected locked
   workspace environment through conda-ship 0.11.1 or later, with online,

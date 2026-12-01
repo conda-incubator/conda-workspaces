@@ -13,10 +13,12 @@ from conda.base.context import context as conda_context
 from conda.base.context import reset_context
 from conda.reporters import render
 
+from conda_workspaces import __version__
 from conda_workspaces.__main__ import main, main_task
 from conda_workspaces.cli import main as cli_main_mod
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
 
@@ -40,6 +42,24 @@ def test_main_no_args_shows_help() -> None:
 def test_main_task_no_args_shows_help() -> None:
     with pytest.raises(SystemExit):
         main_task([])
+
+
+@pytest.mark.parametrize("entry_point", [main, main_task], ids=["cw", "ct"])
+def test_version_without_a_workspace(
+    entry_point: Callable[[list[str]], None],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    with pytest.raises(SystemExit) as exc_info:
+        entry_point(["--version"])
+
+    captured = capsys.readouterr()
+    assert exc_info.value.code == 0
+    assert captured.out == f"conda-workspaces {__version__}\n"
+    assert captured.err == ""
 
 
 def test_main_sets_prog_to_cw(monkeypatch: pytest.MonkeyPatch) -> None:
