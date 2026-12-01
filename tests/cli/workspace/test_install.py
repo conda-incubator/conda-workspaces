@@ -11,7 +11,7 @@ from conda.base.context import context as conda_context
 from conda.base.context import determine_target_prefix, reset_context
 from conda.misc import get_package_records_from_explicit
 
-from conda_workspaces.cli.main import generate_workspace_parser
+from conda_workspaces.cli.main import execute_workspace, generate_workspace_parser
 from conda_workspaces.cli.workspace import workspace_context_from_args
 from conda_workspaces.cli.workspace.install import (
     execute_install,
@@ -35,6 +35,8 @@ if TYPE_CHECKING:
     from conda.models.records import PackageCacheRecord
     from rich.console import Console
 
+    from conda_workspaces.context import WorkspaceContext
+    from conda_workspaces.resolver import ResolvedEnvironment
     from tests.conftest import SnapshotTree
 
 _DEFAULTS = {
@@ -83,6 +85,173 @@ def write_stub_lockfile() -> Callable[[Path], None]:
         (workspace / "conda.lock").write_text(_RENDERED_LOCK, encoding="utf-8")
 
     return write
+
+
+@pytest.mark.parametrize("platform", ["linux-aarch64", "win-arm64"])
+@pytest.mark.parametrize(
+    "mode, json_output",
+    [
+        ("solve", False),
+        ("current", False),
+        ("locked", False),
+        ("frozen", False),
+        ("ci", False),
+        ("frozen", True),
+    ],
+    ids=["solve", "current", "locked", "frozen", "ci", "json"],
+)
+def test_install_skips_environments_for_other_platforms(
+    install_platform_workspace: Callable[..., WorkspaceContext],
+    replace_lockfile_install_plan: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    platform: str,
+    mode: str,
+    json_output: bool,
+) -> None:
+    ctx = install_platform_workspace(platform)
+    events: list[tuple[str, str]] = []
+    locked_environments: list[dict[str, ResolvedEnvironment]] = []
+
+    def record_install(
+        phase: str, ctx: WorkspaceContext, name: str, kwargs: dict[str, object]
+    ) -> None:
+        events.append((phase, name))
+
+    for module in ("install", "sync"):
+        replace_lockfile_install_plan(
+            f"conda_workspaces.cli.workspace.{module}", record_install
+        )
+
+    def render_lockfile(
+        ctx: WorkspaceContext,
+        resolved_envs: dict[str, ResolvedEnvironment],
+        **kwargs: object,
+    ) -> str:
+        locked_environments.append(resolved_envs)
+        return (ctx.root / "conda.lock").read_text(encoding="utf-8")
+
+    monkeypatch.setattr(
+        "conda_workspaces.cli.workspace.sync.render_lockfile", render_lockfile
+    )
+    if mode == "ci":
+        monkeypatch.setenv("CI", "true")
+    args = make_args(
+        _DEFAULTS,
+        subcmd="install",
+        no_lock=mode == "solve",
+        locked=mode == "locked",
+        frozen=mode == "frozen",
+        json=json_output,
+    )
+    reset_context(argparse_args=args)
+    try:
+        assert execute_workspace(args) == 0
+    finally:
+        reset_context()
+
+    assert events == [("prepare", "default"), ("execute", "default")]
+    lockfile = json.loads((ctx.root / "conda.lock").read_text(encoding="utf-8"))
+    assert set(lockfile["environments"]) == {"default", "restricted"}
+    if mode == "solve":
+        assert len(locked_environments) == 1
+        assert set(locked_environments[0]) == {"default", "restricted"}
+        assert locked_environments[0]["restricted"].platforms == ["linux-64"]
+    else:
+        assert locked_environments == []
+    output = capsys.readouterr()
+    if json_output:
+        assert json.loads(output.out) == {"success": True}
+    else:
+        assert "Skipping restricted environment" in output.out
+        assert platform in output.out
+        assert "Installed default environment" in output.out
+    assert output.err == ""
+
+
+@pytest.mark.parametrize(
+    ("platform", "requested_platform"),
+    [
+        ("linux-aarch64", None),
+        ("win-arm64", None),
+        ("linux-aarch64", "linux-aarch4"),
+    ],
+    ids=["linux-aarch64", "win-arm64", "misspelled-platform"],
+)
+@pytest.mark.parametrize(
+    "environment", ["restricted", None], ids=["explicit", "none-compatible"]
+)
+def test_install_rejects_unavailable_environments_before_lock_access(
+    install_platform_workspace: Callable[..., WorkspaceContext],
+    snapshot_tree: SnapshotTree,
+    platform: str,
+    requested_platform: str | None,
+    environment: str | None,
+) -> None:
+    ctx = install_platform_workspace(platform, platforms=("linux-64",))
+    (ctx.root / "conda.lock").unlink()
+    before = snapshot_tree(ctx.root)
+
+    with pytest.raises(
+        CondaWorkspacesError, match=requested_platform or platform
+    ) as caught:
+        execute_install(
+            make_args(
+                _DEFAULTS,
+                frozen=True,
+                environment=environment,
+                platform=requested_platform,
+            )
+        )
+
+    if environment is not None:
+        assert environment in caught.value.error_message
+        assert any("linux-64" in hint for hint in caught.value.hints)
+    else:
+        assert "no workspace environments" in caught.value.error_message.lower()
+    if requested_platform is not None:
+        assert "Did you mean 'linux-aarch64'?" in caught.value.hints
+    assert snapshot_tree(ctx.root) == before
+
+
+@pytest.mark.parametrize(
+    "platforms",
+    [
+        ({"name": "linux-aarch64-minimal", "platform": "linux-aarch64"},),
+        (),
+    ],
+    ids=["named-platform", "undeclared-platforms"],
+)
+def test_install_accepts_named_and_undeclared_platforms(
+    install_platform_workspace: Callable[..., WorkspaceContext],
+    replace_lockfile_install_plan: Callable[..., None],
+    platforms: tuple[str | dict[str, str], ...],
+) -> None:
+    install_platform_workspace("linux-aarch64", platforms=platforms, manifest_extra="")
+    events: list[tuple[str, str]] = []
+    replace_lockfile_install_plan(
+        "conda_workspaces.cli.workspace.install",
+        lambda phase, ctx, name, kwargs: events.append((phase, name)),
+    )
+
+    assert execute_install(make_args(_DEFAULTS, frozen=True)) == 0
+
+    assert events == [("prepare", "default"), ("execute", "default")]
+
+
+def test_install_explicit_prefix_requires_environment_after_platform_filtering(
+    install_platform_workspace: Callable[..., WorkspaceContext],
+    snapshot_tree: SnapshotTree,
+) -> None:
+    ctx = install_platform_workspace("linux-aarch64")
+    before = snapshot_tree(ctx.root)
+
+    with pytest.raises(CondaWorkspacesError, match="requires an environment name"):
+        execute_install(
+            make_args(_DEFAULTS, frozen=True, prefix=str(ctx.root / "output"))
+        )
+
+    assert snapshot_tree(ctx.root) == before
 
 
 @pytest.mark.parametrize("mode", ["--locked", "--frozen"], ids=["locked", "frozen"])
@@ -494,6 +663,30 @@ def test_install_prevalidates_all_environments_before_mutation(
     assert calls == [("default", "prepare"), ("test", "prepare")]
 
 
+@pytest.mark.parametrize(
+    "env_names", [[], ["default", "test"]], ids=["empty", "multiple"]
+)
+@pytest.mark.parametrize("prefix_option", ["prefix", "target_prefix_override"])
+def test_install_from_lockfile_explicit_prefix_requires_one_environment(
+    pixi_workspace: Path,
+    rich_console: Console,
+    env_names: list[str],
+    prefix_option: str,
+) -> None:
+    config, ctx = workspace_context_from_args(
+        make_args(_DEFAULTS, manifest_file=pixi_workspace / "pixi.toml")
+    )
+
+    with pytest.raises(CondaWorkspacesError, match="requires exactly one environment"):
+        install_from_lockfile_all(
+            ctx,
+            config,
+            env_names,
+            console=rich_console,
+            **{prefix_option: pixi_workspace / "custom-prefix"},
+        )
+
+
 def test_install_force_reinstall_rejects_explicit_prefix(
     pixi_workspace: Path,
     rich_console: Console,
@@ -506,7 +699,7 @@ def test_install_force_reinstall_rejects_explicit_prefix(
         install_from_lockfile_all(
             ctx,
             config,
-            "default",
+            ["default"],
             console=rich_console,
             prefix=pixi_workspace / "custom-prefix",
             force_reinstall=True,
@@ -616,7 +809,7 @@ def test_install_revalidates_guard_after_lock_snapshot(
         install_from_lockfile_all(
             ctx,
             config,
-            None,
+            list(config.environments),
             console=rich_console,
             validate_workspace=validate_workspace,
         )
@@ -723,7 +916,7 @@ def test_install_from_lockfile_all_force_reinstall(
         install_from_lockfile_all(
             ctx,
             config,
-            "default",
+            ["default"],
             console=rich_console,
             force_reinstall=True,
         )

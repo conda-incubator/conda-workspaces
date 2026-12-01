@@ -339,8 +339,10 @@ conda workspace install
 ```
 
 This creates conda environments under `.conda/envs/` in the workspace
-root for each environment defined in your manifest. A `conda.lock` file
-is generated automatically after solving.
+root for each environment that supports the current platform. Environments
+restricted to other platforms are skipped with a warning. A complete
+`conda.lock` file is generated automatically after solving, including the
+environments skipped during installation.
 
 You can select an exact manifest with the global `--file` / `-f`
 option:

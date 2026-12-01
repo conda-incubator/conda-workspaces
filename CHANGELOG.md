@@ -27,6 +27,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 - Preserve line breaks in CLI errors while escaping terminal controls. (#217)
 - Use workspace channels and channel priority when building local path
   dependencies. (#220)
+- Skip unavailable environments during installation and report platform
+  restrictions for explicitly selected environments. (#219)
 - Run conda-ship in isolated Python mode so workspace files and `PYTHONPATH`
   cannot replace the installed builder. (#194)
 - Preserve PyPI dependency extras when constructing conda MatchSpecs.

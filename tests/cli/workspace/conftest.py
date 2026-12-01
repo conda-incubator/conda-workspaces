@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
+import tomlkit
 from conda.base.context import context as conda_context
 from conda.base.context import reset_context
 from conda.models.dist import Dist
@@ -18,12 +19,99 @@ from conda.models.records import PackageRecord
 
 from conda_workspaces.cli.main import generate_workspace_parser
 from conda_workspaces.cli.workspace import ship
+from conda_workspaces.context import WorkspaceContext
+from conda_workspaces.manifests import detect_and_parse
+from conda_workspaces.resolver import resolve_all_environments
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
-    from conda_workspaces.context import WorkspaceContext
     from conda_workspaces.models import WorkspaceConfig
+
+
+_PLATFORM_FEATURES = """\
+[feature.portable]
+platforms = ["linux-aarch64", "win-arm64", "linux-64"]
+
+[feature.desktop]
+platforms = ["linux-64", "win-64"]
+
+[environments]
+default = []
+restricted = ["portable", "desktop"]
+"""
+
+
+@pytest.fixture
+def install_platform_workspace(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> Callable[..., WorkspaceContext]:
+    """Create a parsed manifest and complete empty lock for platform selection."""
+
+    def create(
+        platform: str,
+        *,
+        platforms: tuple[str | dict[str, str], ...] = (
+            "linux-aarch64",
+            "win-arm64",
+            "linux-64",
+            "win-64",
+        ),
+        manifest_extra: str = _PLATFORM_FEATURES,
+    ) -> WorkspaceContext:
+        manifest = tmp_path / "conda.toml"
+        manifest.write_text(
+            tomlkit.dumps(
+                {
+                    "workspace": {
+                        "name": "platform-test",
+                        "channels": [],
+                        "platforms": list(platforms),
+                    }
+                }
+            )
+            + manifest_extra,
+            encoding="utf-8",
+        )
+        _, config = detect_and_parse(manifest)
+        ctx = WorkspaceContext(config)
+        ctx._cache["platform"] = platform
+
+        def workspace_context(
+            args: argparse.Namespace, *, for_mutation: bool = False
+        ) -> tuple[WorkspaceConfig, WorkspaceContext]:
+            return config, ctx
+
+        monkeypatch.setattr(
+            "conda_workspaces.cli.workspace.install.workspace_context_from_args",
+            workspace_context,
+        )
+        monkeypatch.delenv("CI", raising=False)
+        (ctx.root / "conda.lock").write_text(
+            json.dumps(
+                {
+                    "version": 1,
+                    "environments": {
+                        name: {
+                            "channels": [],
+                            "packages": {
+                                target: []
+                                for target in resolved.target_platforms(
+                                    fallback=platform
+                                )
+                            },
+                        }
+                        for name, resolved in resolve_all_environments(config).items()
+                    },
+                    "packages": [],
+                }
+            ),
+            encoding="utf-8",
+        )
+        return ctx
+
+    return create
 
 
 @pytest.fixture

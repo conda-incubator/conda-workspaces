@@ -194,10 +194,23 @@ set by the process umask. Replacing an existing regular file preserves its
 read, write, and execute permission bits. To share a generated file with
 other users, set its permissions explicitly after writing it.
 
+### Environment selection
+
+Without `-e/--environment`, `conda workspace install` installs the environments
+that support the current platform and warns about each skipped environment.
+Feature platform restrictions apply to this selection. If no environment
+supports the platform, installation fails before changing any prefix.
+
+Explicitly selecting an unavailable environment with `-e` fails with its
+supported platforms. The same selection rules apply to locked and frozen
+installs, using `--platform` when supplied.
+
 ### Locked installation
 
 `conda workspace install --locked` requires a current lockfile. `--frozen`
 uses the existing lockfile without checking whether the manifest has changed.
+Frozen installs still use the current manifest's environment and platform
+declarations for selection.
 
 Both modes accept `--platform NAME` to select a declared platform variant for
 the current machine. Its conda subdir must match the native platform. This
