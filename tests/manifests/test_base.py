@@ -10,7 +10,9 @@ import conda_workspaces.manifests as manifests_mod
 import conda_workspaces.manifests.base as base_mod
 import conda_workspaces.manifests.pyproject_toml as pyproject_mod
 from conda_workspaces import paths as paths_mod
+from conda_workspaces.context import WorkspaceContext
 from conda_workspaces.exceptions import (
+    CondaWorkspacesError,
     ManifestExistsError,
     TaskParseError,
     WorkspaceParseError,
@@ -364,3 +366,52 @@ def test_parse_data_rejects_unsupported_channel_overrides(
     document = {"tool": {namespace: source}} if namespace else source
     with pytest.raises(WorkspaceParseError, match="channels is not supported"):
         parser_class().parse_data_with_redacted_errors(document, tmp_path / filename)
+
+
+@pytest.mark.parametrize(
+    "parser_class,filename,table",
+    [
+        (CondaTomlParser, "conda.toml", "workspace"),
+        (PixiTomlParser, "pixi.toml", "workspace"),
+        (PixiTomlParser, "pixi.toml", "project"),
+        (PyprojectTomlParser, "pyproject.toml", "tool.conda.workspace"),
+        (PyprojectTomlParser, "pyproject.toml", "tool.pixi.workspace"),
+    ],
+    ids=["conda", "pixi", "pixi-legacy", "pyproject-conda", "pyproject-pixi"],
+)
+@pytest.mark.parametrize("from_text", [False, True], ids=["file", "text"])
+@pytest.mark.parametrize(
+    "envs_dir,error",
+    [
+        (None, None),
+        ("devenv/envs", None),
+        ("../outside", "escapes the workspace"),
+        (".", "cannot be the workspace root"),
+    ],
+    ids=["default", "custom", "outside-workspace", "workspace-root"],
+)
+def test_parse_workspace_environment_directory(
+    tmp_path: Path,
+    parser_class: type[ManifestParser],
+    filename: str,
+    table: str,
+    from_text: bool,
+    envs_dir: str | None,
+    error: str | None,
+) -> None:
+    content = f'[{table}]\nname = "example"\n'
+    if envs_dir is not None:
+        content += f'envs-dir = "{envs_dir}"\n'
+    path = tmp_path / filename
+    path.write_text(content, encoding="utf-8")
+    parser = parser_class()
+    config = parser.parse_text(path, content) if from_text else parser.parse(path)
+    ctx = WorkspaceContext(config)
+
+    if error is not None:
+        with pytest.raises(CondaWorkspacesError, match=error):
+            ctx.env_prefix("default")
+    else:
+        assert ctx.env_prefix("default") == (
+            tmp_path / (envs_dir or ".conda/envs") / "default"
+        )

@@ -390,14 +390,35 @@ def test_collect_files_bounds_excluded_candidates(
 
 
 @pytest.mark.parametrize(
-    "excluded_directory",
-    [".git", ".conda/envs", ".pixi", "__pycache__", ".CoNdA/ENVS", ".PiXi"],
-    ids=["git", "conda-envs", "pixi", "pycache", "conda-envs-case", "pixi-case"],
+    "excluded_directory,envs_dir",
+    [
+        (".git", None),
+        (".conda/envs", None),
+        (".pixi", None),
+        ("__pycache__", None),
+        (".CoNdA/ENVS", None),
+        (".PiXi", None),
+        ("devenv/envs", "devenv/envs"),
+        ("devenv/envs[local]", "devenv/envs[local]"),
+        ("devenv/ENVS", "devenv/envs"),
+    ],
+    ids=[
+        "git",
+        "conda-envs",
+        "pixi",
+        "pycache",
+        "conda-envs-case",
+        "pixi-case",
+        "custom-envs",
+        "literal-brackets",
+        "custom-envs-case",
+    ],
 )
-def test_collect_files_prunes_builtin_directories(
+def test_collect_files_prunes_excluded_directories(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     excluded_directory: str,
+    envs_dir: str | None,
 ) -> None:
     manifest = tmp_path / "conda.toml"
     manifest.write_text("[workspace]\n", encoding="utf-8")
@@ -423,6 +444,7 @@ def test_collect_files_prunes_builtin_directories(
         tmp_path,
         ArchiveConfig(include=("*",)),
         extra_files=(excluded / "package-0.txt",),
+        envs_dir=tmp_path / envs_dir if envs_dir is not None else None,
     )
 
     assert files == [manifest]
@@ -2353,6 +2375,49 @@ def test_workspace_archive_create_writes_receipt(
     assert archive.receipt_path.is_file()
     assert archive.inspect()["has_manifest"] is True
     assert archive.verify().workspace_paths == ("conda.toml", "conda.lock")
+
+
+@pytest.mark.parametrize("receipt", [False, True], ids=["archive", "receipt"])
+@pytest.mark.parametrize(
+    "envs_dir",
+    [".conda/envs", "devenv/envs", "devenv/envs[local]"],
+    ids=["default", "custom", "literal-brackets"],
+)
+def test_workspace_archive_excludes_environment_directory(
+    workspace_archive_project: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    envs_dir: str,
+    receipt: bool,
+) -> None:
+    root = workspace_archive_project
+    manifest = root / "conda.toml"
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8").replace(
+            "[workspace]\n", f'[workspace]\nenvs-dir = "{envs_dir}"\n'
+        ),
+        encoding="utf-8",
+    )
+    envs_path = root / envs_dir
+    prefix = envs_path / "default"
+    prefix.mkdir(parents=True)
+    for index in range(20):
+        (prefix / f"package-{index}.txt").write_text("installed package")
+    sibling = envs_path.with_name(envs_path.name + "-source") / "keep.txt"
+    sibling.parent.mkdir()
+    sibling.write_text("workspace source")
+    monkeypatch.setattr(archive_module, "MAX_ARCHIVE_CANDIDATES", 12)
+
+    archive = WorkspaceArchive.create(
+        workspace=root,
+        output=root.parent / "workspace.tar.gz",
+        receipt=receipt,
+    )
+
+    with tarfile.open(archive.path, "r:gz") as result:
+        names = result.getnames()
+    assert "src/app.py" in names
+    assert sibling.relative_to(root).as_posix() in names
+    assert not any(name.startswith(f"{envs_dir}/") for name in names)
 
 
 def test_workspace_archive_build_receipt_uses_legacy_signature(

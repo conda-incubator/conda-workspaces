@@ -6,6 +6,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+## 0.13.1 — 2026-12-02
+
+### Fixed
+
+- Respect `workspace.envs-dir` when reading `conda.toml`, `pixi.toml`, and
+  the corresponding `pyproject.toml` sections. Custom environment directories
+  no longer fall back silently to `.conda/envs`.
+- Exclude custom environment directories from workspace archives and image
+  build contexts without scanning their installed files.
+
 ## 0.13.0 — 2026-12-01
 
 ### Added

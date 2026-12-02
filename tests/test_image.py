@@ -439,16 +439,19 @@ def test_image_copies_activation_and_application_sources_from_manifest_directory
 def test_image_uses_custom_environment_path_without_archiving_host_environment(
     image_workspace: Callable[..., tuple[WorkspaceConfig, WorkspaceContext]],
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
     envs_dir: str,
     name: str,
 ) -> None:
     config, ctx = image_workspace(
         files={
-            f"{envs_dir}/default/bin/python": "host executable",
+            f"{envs_dir}/default/package-{index}.txt": "installed package"
+            for index in range(20)
         },
     )
     config.envs_dir = envs_dir
     config.name = name
+    monkeypatch.setattr("conda_workspaces.archive.MAX_ARCHIVE_CANDIDATES", 10)
 
     image = WorkspaceImage.prepare(
         config,

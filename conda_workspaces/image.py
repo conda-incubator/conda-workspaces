@@ -189,9 +189,11 @@ class WorkspaceImage:
             raise CondaWorkspacesError(f"Cannot build from conda.lock: {exc}") from exc
 
         files = collect_archive_files(
-            root, config.archive, extra_files=(manifest, lock)
+            root,
+            config.archive,
+            extra_files=(manifest, lock),
+            envs_dir=envs_directory,
         )
-        files = [path for path in files if not path.is_relative_to(envs_directory)]
         selected = set(files)
         required = {manifest, lock}
         script_names = set()
