@@ -922,6 +922,7 @@ class WorkspaceArchive:
                 lockfile_path=lock_path,
                 receipt_path=receipt_path,
                 extra_files=extra_files,
+                envs_dir=ctx.envs_dir,
             )
 
         try:
@@ -936,6 +937,7 @@ class WorkspaceArchive:
                     ctx.root,
                     archive_config,
                     extra_files=extra_files,
+                    envs_dir=ctx.envs_dir,
                 ),
                 output_path,
             )
@@ -1266,6 +1268,7 @@ class WorkspaceArchive:
         lockfile_path: Path,
         receipt_path: Path,
         extra_files: tuple[Path, ...] = (),
+        envs_dir: Path | None = None,
     ) -> None:
         """Validate inputs required to write a receipt for a new archive."""
         if output_paths_collide(receipt_path, output):
@@ -1299,6 +1302,7 @@ class WorkspaceArchive:
             root,
             archive_config,
             extra_files=extra_files,
+            envs_dir=envs_dir,
         )
         receipt_identity = receipt_path.resolve(strict=False)
         archive_files = [
@@ -2611,8 +2615,12 @@ class _ArchiveSelectionBudget:
                 f" of {MAX_ARCHIVE_CANDIDATES:,}."
             )
 
-    def filesystem_candidates(self, root: Path) -> Iterator[Path]:
-        """Charge filesystem entries without entering builtin-excluded trees."""
+    def filesystem_candidates(
+        self,
+        root: Path,
+        excluded_directories: frozenset[str],
+    ) -> Iterator[Path]:
+        """Charge filesystem entries without entering excluded trees."""
         for directory, directory_names, file_names in os.walk(root, followlinks=False):
             parent = Path(directory)
             retained_directories = []
@@ -2620,7 +2628,7 @@ class _ArchiveSelectionBudget:
                 path = parent / name
                 relative = path.relative_to(root).as_posix()
                 normalized = "/".join(portable_path_key(PurePosixPath(relative)))
-                if normalized in BUILTIN_EXCLUDE_DIRS:
+                if normalized in excluded_directories:
                     continue
                 retained_directories.append(name)
                 self.reserve_candidate()
@@ -2682,10 +2690,11 @@ class _ArchiveSelectionBudget:
 def is_excluded_by_builtins(
     rel_path: str,
     budget: _ArchiveSelectionBudget,
+    excluded_directories: frozenset[str] = BUILTIN_EXCLUDE_DIRS,
 ) -> bool:
-    """Return True if *rel_path* falls under a builtin-excluded directory."""
+    """Match excluded directories and builtin sensitive-file patterns."""
     normalized_path = "/".join(portable_path_key(PurePosixPath(rel_path)))
-    for excl in BUILTIN_EXCLUDE_DIRS:
+    for excl in excluded_directories:
         normalized_exclusion = excl.casefold()
         if normalized_path == normalized_exclusion or normalized_path.startswith(
             normalized_exclusion + "/"
@@ -2707,13 +2716,15 @@ def collect_archive_files(
     archive_config: ArchiveConfig,
     *,
     extra_files: tuple[Path, ...] = (),
+    envs_dir: Path | None = None,
 ) -> list[Path]:
     """Collect workspace files eligible for archiving.
 
     In git repos, only tracked files are included. Otherwise all files
     under *root* are considered. *extra_files* are also considered even
     when they are untracked or not written yet. Builtin and user filters
-    apply to every candidate.
+    apply to every candidate. *envs_dir* is also excluded, without scanning
+    installed environment files.
     """
     pattern_count = len(archive_config.include) + len(archive_config.exclude)
     if pattern_count > MAX_ARCHIVE_SELECTION_PATTERNS:
@@ -2727,6 +2738,13 @@ def collect_archive_files(
         ):
             raise ArchiveError("An archive selection pattern is too long.")
 
+    excluded_directories = BUILTIN_EXCLUDE_DIRS
+    if envs_dir is not None:
+        relative = envs_dir.resolve().relative_to(root.resolve())
+        excluded_directories |= {
+            "/".join(portable_path_key(PurePosixPath(relative.as_posix())))
+        }
+
     budget = _ArchiveSelectionBudget()
     result: list[Path] = []
     seen: set[Path] = set()
@@ -2734,7 +2752,7 @@ def collect_archive_files(
     candidates = (
         git_candidates
         if git_candidates is not None
-        else budget.filesystem_candidates(root)
+        else budget.filesystem_candidates(root, excluded_directories)
     )
     try:
         for path, is_extra in chain(
@@ -2758,7 +2776,7 @@ def collect_archive_files(
                 raise ArchiveError("An archive candidate path is too long.")
             if len(PurePosixPath(rel).parts) > MAX_ARCHIVE_PATH_DEPTH:
                 raise ArchiveError("An archive candidate path is too deep.")
-            if is_excluded_by_builtins(rel, budget):
+            if is_excluded_by_builtins(rel, budget, excluded_directories):
                 continue
             if archive_config.include and not budget.matches_patterns(
                 rel, archive_config.include, user_patterns=True

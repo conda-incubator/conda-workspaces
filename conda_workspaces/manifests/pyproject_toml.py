@@ -204,6 +204,7 @@ class PyprojectTomlParser(ManifestParser):
             platform_system_requirements=platform_system_requirements,
             root=root,
             manifest_path=str(path),
+            envs_dir=ws.get("envs-dir", WorkspaceConfig.envs_dir),
             channel_priority=ws.get("channel-priority"),
             archive=parse_archive_config(ws),
         )
