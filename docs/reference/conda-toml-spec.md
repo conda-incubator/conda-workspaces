@@ -22,7 +22,7 @@ format names and aliases](format-aliases.md).
 | Schema URL | `https://schemas.conda.org/conda-toml-1.schema.json` |
 | Canonical plugin name | `conda-workspaces` (see [format-aliases.md](format-aliases.md)) |
 | Reference implementation | [`conda_workspaces.manifests.toml.CondaTomlParser`](https://github.com/conda-incubator/conda-workspaces/blob/main/conda_workspaces/manifests/toml.py) |
-| Standardisation track | Pre-CEP. See the [CEP tracker issue](https://github.com/conda-incubator/conda-workspaces/issues) |
+| Standardisation track | Pre-CEP. See the [CEP tracker issue](https://github.com/conda-incubator/conda-workspaces/issues/52) |
 
 ## Scope
 
@@ -96,7 +96,7 @@ Workspace metadata.
 | `channels` | array of *channel* | yes | Conda channels in priority order. |
 | `platforms` | array of *platform* | yes | Platforms the workspace targets. Used for multi-platform solves. |
 | `channel-priority` | string | no | One of `"strict"`, `"flexible"`, `"disabled"`.  Maps to conda's solver setting. |
-| `envs-dir` | string | no | Where per-env prefixes live, relative to and contained by the workspace root. Symbolic-link directories are rejected. Default: `.conda/envs`. |
+| `envs-dir` | string | no | Where per-env prefixes live, relative to and contained by the workspace root. It cannot be the workspace root itself, and symbolic-link directories are rejected. Default: `.conda/envs`. |
 | `dependencies` | conda deps | no | Root-level dependency pool used by `{ workspace = true }` entries in dependency tables. |
 | `archive` | table | no | Archive filters and compression settings. See `[workspace.archive]`. |
 
@@ -319,9 +319,10 @@ colorama = ">=0.4"
 | `pypi-dependencies` | PyPI deps | PyPI dependencies private to this environment. |
 | `target` | table of `[target.<platform>]` | Per-platform private dependency overrides for this environment. |
 
-When `[environments]` is omitted entirely, a single implicit
-environment named `default` is used, composed from the default feature
-only.
+An environment named `default` always exists. When `[environments]` does
+not declare it, an implicit `default` environment is added, composed from
+the default feature only. When `[environments]` is omitted entirely, it is
+the only environment.
 
 Environment names must be one portable path segment. Windows device aliases,
 alternate data stream syntax, trailing dots or spaces, and path separators are

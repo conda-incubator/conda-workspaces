@@ -9,7 +9,8 @@ from pathlib import Path
 import pytest
 from conda.exceptions import InvalidMatchSpec
 
-from conda_workspaces.exceptions import WorkspaceParseError
+from conda_workspaces.context import WorkspaceContext
+from conda_workspaces.exceptions import CondaWorkspacesError, WorkspaceParseError
 from conda_workspaces.manifests.toml import (
     CondaTomlParser,
     WorkspaceDependencyResolver,
@@ -18,7 +19,7 @@ from conda_workspaces.manifests.toml import (
     parse_pypi_dependencies,
     parse_target_overrides,
 )
-from conda_workspaces.models import Feature, MatchSpec
+from conda_workspaces.models import Feature, MatchSpec, WorkspaceConfig
 
 
 @pytest.mark.parametrize(
@@ -610,6 +611,54 @@ def test_v1_schema_allows_legacy_default_feature() -> None:
     assert schema["properties"]["feature"]["additionalProperties"] == {
         "$ref": "#/$defs/feature"
     }
+
+
+@pytest.mark.parametrize(
+    ("envs_dir", "valid"),
+    [
+        (".conda/envs", True),
+        ("envs", True),
+        ("./envs", True),
+        ("..cache/envs", True),
+        ("", False),
+        (".", False),
+        ("./", False),
+        ("..", False),
+        ("../envs", False),
+        ("envs/..", False),
+    ],
+    ids=[
+        "default",
+        "plain",
+        "dot-prefix",
+        "dotted-name",
+        "empty",
+        "dot",
+        "dot-slash",
+        "parent",
+        "escape",
+        "collapses-to-root",
+    ],
+)
+def test_v1_schema_envs_dir_matches_runtime(
+    tmp_path: Path, envs_dir: str, valid: bool
+) -> None:
+    schema_path = Path(__file__).parents[2] / "schema" / "conda-toml-1.schema.json"
+    schema = json.loads(schema_path.read_text(encoding="utf-8"))
+    definition = schema["$defs"]["workspace"]["properties"]["envs-dir"]
+    config = WorkspaceConfig(name="schema", root=str(tmp_path), envs_dir=envs_dir)
+    try:
+        WorkspaceContext(config).envs_dir
+    except CondaWorkspacesError:
+        runtime_valid = False
+    else:
+        runtime_valid = True
+
+    assert (
+        len(envs_dir) >= definition["minLength"]
+        and re.search(definition["pattern"], envs_dir) is not None
+    ) is valid
+    assert runtime_valid is valid
 
 
 @pytest.mark.parametrize(
