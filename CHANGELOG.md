@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+## 0.14.0 — 2026-12-15
+
 ### Fixed
 
 - Refuse to install workspace environments into an `envs-dir` inside a conda
