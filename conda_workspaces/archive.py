@@ -333,7 +333,7 @@ class _BoundedTarInfo(tarfile.TarInfo):
                 )
             # tarfile computes the skip offset before global PAX replaces size.
             setattr(archive, "_workspace_raw_file_bytes", expanded)
-        return super()._proc_member(archive)  # ty: ignore[unresolved-attribute]
+        return super()._proc_member(archive)  # ty: ignore[missing-attribute]
 
     def _proc_pax(self, archive: tarfile.TarFile) -> tarfile.TarInfo:
         """Bound PAX record count before tarfile allocates decoded entries."""
@@ -375,13 +375,13 @@ class _BoundedTarInfo(tarfile.TarInfo):
             self._workspace_pax_limits.global_text_size = None
         else:
             self._workspace_pax_limits.reserve(archive.pax_headers)
-        return super()._proc_pax(archive)  # ty: ignore[unresolved-attribute]
+        return super()._proc_pax(archive)  # ty: ignore[missing-attribute]
 
     def _apply_pax_info(
         self, pax_headers: dict[str, str], encoding: str, errors: str
     ) -> None:
         self._workspace_pax_limits.reserve(pax_headers)
-        super()._apply_pax_info(pax_headers, encoding, errors)  # ty: ignore[unresolved-attribute]
+        super()._apply_pax_info(pax_headers, encoding, errors)  # ty: ignore[missing-attribute]
 
     def _reject_sparse(self, *_args: object) -> None:
         """Reject PAX sparse maps before tarfile parses their data payload."""
@@ -584,7 +584,7 @@ class WorkspaceArchive:
         *,
         receipt: bool | str | Path | None = None,
         allow_large_archive: bool = False,
-    ) -> Iterator[WorkspaceArchive]:
+    ) -> Generator[WorkspaceArchive]:
         """Open local inputs or privately download HTTP inputs for this context.
 
         Downloads are temporary even when the caller only inspects or previews
@@ -609,8 +609,10 @@ class WorkspaceArchive:
                 raise ArchiveError(
                     f"Invalid remote archive URL: {cls.source_label(source)}",
                     hints=[
-                        "Use an HTTP or HTTPS URL ending in a workspace"
-                        " archive filename."
+                        (
+                            "Use an HTTP or HTTPS URL ending in a workspace"
+                            " archive filename."
+                        )
                     ],
                 )
             if receipt is True:
@@ -980,7 +982,7 @@ class WorkspaceArchive:
                 cls.remove_created_output(output_path, created_output_identity)
 
         @contextmanager
-        def guarded_archive_outputs() -> Iterator[None]:
+        def guarded_archive_outputs() -> Generator[None]:
             try:
                 with publication_guard:
                     yield
@@ -2834,7 +2836,7 @@ def open_tar_for_write(
     output: Path | BinaryIO,
     compression: str,
     compression_level: int | None,
-) -> Iterator[tarfile.TarFile]:
+) -> Generator[tarfile.TarFile]:
     """Open a tar archive path or binary stream for writing."""
     if compression == "zst" and not tarfile_supports_zstd():
         with zstd_module().open(output, "wb", level=compression_level) as compressed:
@@ -3074,7 +3076,7 @@ def anchored_archive_member_parent(
     path: Path,
     arcname: str,
     root_descriptor: int | None,
-) -> Iterator[int | None]:
+) -> Generator[int | None]:
     """Anchor an archive member parent below the opened workspace root."""
     if root_descriptor is None:
         with anchored_directory(path.parent) as parent_descriptor:
@@ -3578,7 +3580,7 @@ def open_stable_regular_file(
     *,
     label: str,
     maximum_bytes: int | None = None,
-) -> Iterator[BinaryIO]:
+) -> Generator[BinaryIO]:
     """Open one anchored no-follow regular-file generation for streaming."""
     flags = (
         os.O_RDONLY
@@ -3652,7 +3654,7 @@ def open_tar(
     archive_path: Path,
     *,
     max_raw_bytes: int | None = None,
-) -> Iterator[tarfile.TarFile]:
+) -> Generator[tarfile.TarFile]:
     """Open one stable archive generation without following filesystem links."""
     compression = detect_compression(archive_path)
     read_errors: tuple[type[Exception], ...] = (tarfile.TarError, EOFError)
@@ -3707,7 +3709,7 @@ def open_archive_member_parent(
     root_descriptor: int,
     member_path: PurePosixPath,
     directories: dict[tuple[str, ...], tuple[int, int]],
-) -> Iterator[int]:
+) -> Generator[int]:
     """Open a member parent below an anchored empty staging directory."""
     flags = (
         os.O_RDONLY
@@ -3986,8 +3988,10 @@ def extract_archive(
                     "Archive exceeds the default extraction limit of"
                     f" {limit:,} expanded bytes.",
                     hints=[
-                        "For a trusted archive, pass --allow-large-archive or set"
-                        " allow_large_archive=True."
+                        (
+                            "For a trusted archive, pass --allow-large-archive or set"
+                            " allow_large_archive=True."
+                        )
                     ],
                 )
             require_archive_staging_space(

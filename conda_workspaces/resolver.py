@@ -29,7 +29,7 @@ from .models import (
 from .terminal import escape_for_console
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Iterator
+    from collections.abc import Generator, Iterable
     from typing import Any, Final
 
     from conda.models.records import PackageRecord
@@ -240,7 +240,7 @@ class ResolvedEnvironment:
         return {k: v for k, v in baseline.items() if k not in os.environ}
 
     @contextmanager
-    def scoped_virtual_packages(self, platform: str) -> Iterator[None]:
+    def scoped_virtual_packages(self, platform: str) -> Generator[None]:
         """Scope :meth:`virtual_package_overrides` around a solver call.
 
         Conda deprecated :func:`conda.common.io.env_vars` and its siblings

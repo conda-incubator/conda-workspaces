@@ -17,4 +17,5 @@ class WorkspaceLockPackage(RattlerLockV6Package):
 
 
 class WorkspaceLock(RattlerLockV6):
-    packages: list[WorkspaceLockPackage]
+    # Narrowing the field makes pydantic validate entries as WorkspaceLockPackage.
+    packages: list[WorkspaceLockPackage]  # ty: ignore[incompatible-attribute-override]

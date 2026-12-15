@@ -18,7 +18,7 @@ from .exceptions import CondaWorkspacesError, EnvironmentNameInvalidError
 from .paths import is_path_segment
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Generator, Iterator
 
     from conda.models.environment import Environment
 
@@ -30,7 +30,7 @@ _package_cache_lock = RLock()
 
 
 @contextmanager
-def isolated_package_cache(enabled: bool) -> Iterator[None]:
+def isolated_package_cache(enabled: bool) -> Generator[None]:
     """Route conda package-cache writes to disposable storage when enabled.
 
     Conda solvers may populate ``context.pkgs_dirs`` while resolving, before
@@ -181,8 +181,10 @@ class WorkspaceContext:
                     f" conda environment {candidate}. Removing that environment"
                     " would also delete the workspace environments.",
                     hints=[
-                        "Set 'envs-dir' in the [workspace] table to a directory"
-                        " outside it, or remove that environment first."
+                        (
+                            "Set 'envs-dir' in the [workspace] table to a directory"
+                            " outside it, or remove that environment first."
+                        )
                     ],
                 )
 

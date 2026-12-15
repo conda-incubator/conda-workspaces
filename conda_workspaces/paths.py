@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, cast
 from unicodedata import normalize
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Generator
     from typing import BinaryIO
 
 
@@ -436,7 +436,7 @@ def atomic_binary_writer_at(
     display_path: Path,
     expected_identity: FileIdentity | None | object = _ANY_FILE_IDENTITY,
     expected_generation: FileGeneration | None | object = _ANY_FILE_GENERATION,
-) -> Iterator[BinaryIO]:
+) -> Generator[BinaryIO]:
     """Atomically replace a file relative to an already anchored directory."""
     try:
         initial = os.stat(
@@ -594,7 +594,7 @@ def atomic_write_text_at(
 
 
 @contextmanager
-def anchored_directory(path: Path, *, create: bool = False) -> Iterator[int | None]:
+def anchored_directory(path: Path, *, create: bool = False) -> Generator[int | None]:
     """Yield a verified directory descriptor when the platform supports one.
 
     A ``None`` descriptor lets callers retain their platform-specific fallback
@@ -669,7 +669,7 @@ def atomic_binary_writer(
     *,
     expected_identity: FileIdentity | None | object = _ANY_FILE_IDENTITY,
     expected_generation: FileGeneration | None | object = _ANY_FILE_GENERATION,
-) -> Iterator[BinaryIO]:
+) -> Generator[BinaryIO]:
     """Publish a regular file atomically, keeping new files private.
 
     Replacements retain the existing file's ordinary permission bits.
