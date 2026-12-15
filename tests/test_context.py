@@ -151,6 +151,46 @@ def test_envs_dir_rejects_symlinked_state_directory(
         ctx.envs_dir
 
 
+@pytest.mark.parametrize(
+    ("envs_dir", "environment", "nested"),
+    [
+        (".conda/envs", None, False),
+        (".conda/envs", ".", True),
+        (".conda/envs", ".conda", True),
+        (".conda/envs", ".conda/envs", True),
+        ("envs", ".conda", False),
+    ],
+    ids=[
+        "no-environment",
+        "workspace-root",
+        "state-directory",
+        "envs-directory",
+        "sibling-environment",
+    ],
+)
+def test_require_envs_dir_outside_environments(
+    config: WorkspaceConfig,
+    envs_dir: str,
+    environment: str | None,
+    nested: bool,
+) -> None:
+    config.envs_dir = envs_dir
+    ctx = WorkspaceContext(config)
+    if environment is not None:
+        history = Path(config.root, environment, "conda-meta", "history")
+        history.parent.mkdir(parents=True)
+        history.touch()
+
+    if not nested:
+        ctx.require_envs_dir_outside_environments()
+        return
+    with pytest.raises(
+        CondaWorkspacesError, match="inside the conda environment"
+    ) as exc_info:
+        ctx.require_envs_dir_outside_environments()
+    assert "envs-dir" in exc_info.value.hints[0]
+
+
 def test_env_prefix_rejects_symlink_inside_envs_dir(
     config: WorkspaceConfig,
 ) -> None:

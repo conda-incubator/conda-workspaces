@@ -3074,6 +3074,8 @@ class LockfileInstallPlan:
         except (ValueError, OSError) as exc:
             raise LockfileNotFoundError(env_name, path) from exc
 
+        if prefix is None:
+            ctx.require_envs_dir_outside_environments()
         install_prefix = canonicalize_system_path_alias(
             prefix or ctx.env_prefix(env_name)
         )

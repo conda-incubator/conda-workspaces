@@ -516,16 +516,26 @@ def test_install_empty_specs_activation(
         assert (prefix / "etc" / "conda" / "activate.d" / script.name).is_file()
 
 
+@pytest.mark.parametrize(
+    ("blocker", "error"),
+    [
+        (".conda/envs/default", FileExistsError),
+        (".conda/conda-meta/history", CondaWorkspacesError),
+    ],
+    ids=["prefix-is-file", "inside-environment"],
+)
 def test_install_dry_run_rejects_invalid_prefix_without_writes(
     workspace: WorkspaceContext,
     snapshot_tree: SnapshotTree,
+    blocker: str,
+    error: type[Exception],
 ) -> None:
-    prefix = workspace.env_prefix("default")
-    prefix.parent.mkdir(parents=True)
-    prefix.write_bytes(b"keep")
+    blocked = workspace.root / blocker
+    blocked.parent.mkdir(parents=True)
+    blocked.write_bytes(b"keep")
     before = snapshot_tree(workspace.root)
 
-    with pytest.raises(FileExistsError):
+    with pytest.raises(error):
         install_environment(
             workspace,
             ResolvedEnvironment(name="default"),

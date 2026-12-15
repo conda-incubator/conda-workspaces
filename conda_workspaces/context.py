@@ -161,6 +161,31 @@ class WorkspaceContext:
                 "Workspace environments directory changed while it was being used."
             )
 
+    def require_envs_dir_outside_environments(self) -> None:
+        """Reject an environments directory that lies inside a conda environment.
+
+        Removing the outer environment (``conda remove --all``) deletes
+        everything below it, including the workspace environments. Editors
+        create conda environments at a project-root ``.conda``, which would
+        contain the default ``.conda/envs``. Only installs check this, so
+        workspaces that are already nested can still run and clean.
+        """
+        from conda.core.envs_manager import PrefixData
+
+        envs_dir = self.envs_dir
+        candidates = cast("tuple[Path, ...]", self._cache["envs_dir_candidates"])
+        for candidate in (self.root, *reversed(candidates)):
+            if PrefixData(str(candidate)).is_environment():
+                raise CondaWorkspacesError(
+                    f"Workspace environments directory {envs_dir} is inside the"
+                    f" conda environment {candidate}. Removing that environment"
+                    " would also delete the workspace environments.",
+                    hints=[
+                        "Set 'envs-dir' in the [workspace] table to a directory"
+                        " outside it, or remove that environment first."
+                    ],
+                )
+
     def iter_installed_prefixes(self) -> Iterator[tuple[Path, tuple[int, int]]]:
         """Yield valid conda prefixes and the identities that were inspected."""
         from conda.core.envs_manager import PrefixData
