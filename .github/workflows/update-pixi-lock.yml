@@ -1,0 +1,53 @@
+name: Update pixi.lock
+
+on:
+  schedule:
+    - cron: "23 4 * * 1" # Mondays, 04:23 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: true
+
+jobs:
+  update:
+    name: Update pixi.lock
+    if: github.repository == 'conda-incubator/conda-workspaces'
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: write # Required to push the update branch.
+      pull-requests: write # Required to open or update the pull request.
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e # v0.11.3
+        with:
+          run-install: false
+
+      - name: Update pixi.lock
+        run: |
+          set -o pipefail
+          {
+            echo "Pull requests opened by this workflow don't start the Tests workflow. Close and reopen this one to run it."
+            echo
+            # Package links make large updates exceed the 65,536 character limit for a pull request body.
+            pixi update --json | pixi exec pixi-diff-to-markdown --no-create-links-for-packages
+          } > "$RUNNER_TEMP/pixi-diff.md"
+
+      - name: Open pull request
+        uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
+        with:
+          add-paths: pixi.lock
+          branch: update-pixi-lock
+          delete-branch: true
+          commit-message: Update pixi.lock
+          title: Update pixi.lock
+          body-path: ${{ runner.temp }}/pixi-diff.md
+          labels: dependencies
