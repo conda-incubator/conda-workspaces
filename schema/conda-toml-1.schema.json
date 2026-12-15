@@ -113,7 +113,9 @@
         },
         "envs-dir": {
           "type": "string",
-          "description": "Where per-environment prefixes are written, relative to the workspace root.  Default: '.conda/envs'."
+          "minLength": 1,
+          "pattern": "^(?![./\\\\]*$)(?!(.*[/\\\\])?\\.\\.([/\\\\]|$))",
+          "description": "Where per-environment prefixes are written, relative to and contained by the workspace root. It cannot be the workspace root itself or contain '..' segments, and symbolic-link directories are rejected.  Default: '.conda/envs'."
         },
         "dependencies": {
           "$ref": "#/$defs/workspaceCondaDependencies",
@@ -719,7 +721,7 @@
             },
             "solve-group": {
               "type": "string",
-              "description": "Solve-group for version coordination across environments."
+              "description": "Accepted for pixi compatibility. Currently ignored: environments are solved independently."
             },
             "no-default-feature": {
               "type": "boolean",

@@ -12,6 +12,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
   environment, such as a project-root `.conda` environment created by an
   editor. Removing that environment would also delete the workspace
   environments. (#232)
+- Align the `conda.toml` specification and JSON schema with the
+  implementation. The schema rejects empty, `.`, and `..` values for
+  `envs-dir` and describes `solve-group` as ignored. The specification states
+  that `envs-dir` cannot be the workspace root and that a `default`
+  environment always exists. (#231)
 
 ## 0.13.1 — 2026-12-02
 
