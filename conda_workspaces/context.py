@@ -181,8 +181,10 @@ class WorkspaceContext:
                     f" conda environment {candidate}. Removing that environment"
                     " would also delete the workspace environments.",
                     hints=[
-                        "Set 'envs-dir' in the [workspace] table to a directory"
-                        " outside it, or remove that environment first."
+                        (
+                            "Set 'envs-dir' in the [workspace] table to a directory"
+                            " outside it, or remove that environment first."
+                        )
                     ],
                 )
 
