@@ -4476,6 +4476,30 @@ def test_install_from_lockfile_rejects_invalid_prefix_before_writes(
     assert snapshot_tree(tmp_path) == before
 
 
+@pytest.mark.parametrize("dry_run", [False, True], ids=["install", "dry-run"])
+def test_install_from_lockfile_rejects_envs_dir_inside_environment(
+    tmp_path: Path,
+    workspace_ctx_factory: Callable[..., WorkspaceContext],
+    snapshot_tree: SnapshotTree,
+    dry_run: bool,
+) -> None:
+    ctx = workspace_ctx_factory(platform="linux-64")
+    (tmp_path / LOCKFILE_NAME).write_text(
+        "version: 1\nenvironments:\n  default:\n    channels: []\n"
+        "    packages:\n      linux-64: []\npackages: []\n",
+        encoding="utf-8",
+    )
+    history = tmp_path / ".conda" / "conda-meta" / "history"
+    history.parent.mkdir(parents=True)
+    history.touch()
+    before = snapshot_tree(tmp_path)
+
+    with pytest.raises(CondaWorkspacesError, match="inside the conda environment"):
+        install_from_lockfile(ctx, "default", dry_run=dry_run)
+
+    assert snapshot_tree(tmp_path) == before
+
+
 @pytest.mark.parametrize(
     ("package_url", "expected"),
     [

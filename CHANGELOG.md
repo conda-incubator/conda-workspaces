@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+### Fixed
+
+- Refuse to install workspace environments into an `envs-dir` inside a conda
+  environment, such as a project-root `.conda` environment created by an
+  editor. Removing that environment would also delete the workspace
+  environments. (#232)
+
 ## 0.13.1 — 2026-12-02
 
 ### Fixed

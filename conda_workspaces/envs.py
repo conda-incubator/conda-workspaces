@@ -535,6 +535,7 @@ def install_environment(
     """
     resolved = resolved.with_absolute_paths(ctx.root)
     prefix = ctx.env_prefix(resolved.name)
+    ctx.require_envs_dir_outside_environments()
     validate_directory_output(prefix)
     exists = ctx.env_exists(resolved.name)
     solver_prefix = prefix

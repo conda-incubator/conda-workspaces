@@ -100,6 +100,12 @@ Workspace metadata.
 | `dependencies` | conda deps | no | Root-level dependency pool used by `{ workspace = true }` entries in dependency tables. |
 | `archive` | table | no | Archive filters and compression settings. See `[workspace.archive]`. |
 
+Installing a workspace environment fails when the workspace root,
+`envs-dir`, or any directory between them is a conda environment (it
+contains `conda-meta/history`). Removing that environment would delete the
+workspace environments inside it. Editors can create such an environment at
+a project-root `.conda`, which contains the default `envs-dir`.
+
 A *channel* is either:
 
 - a string containing a channel name (`"conda-forge"`) or URL
