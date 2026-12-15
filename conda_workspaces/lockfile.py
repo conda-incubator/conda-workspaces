@@ -106,7 +106,7 @@ from .paths import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Iterator, Sequence
+    from collections.abc import Callable, Generator, Iterable, Sequence
     from typing import Any, ClassVar, Final, Literal, TypeAlias
 
     from conda.common.path import PathType
@@ -1566,7 +1566,11 @@ class CondaLockLoader(EnvironmentSpecBase):
                     selected_metadata.append(records_by_url[url])
                     if (package_platform or platform) not in context.known_subdirs:
                         subdir = Channel(url).subdir
-                        if subdir in context.known_subdirs and subdir != "noarch":
+                        if (
+                            subdir is not None
+                            and subdir in context.known_subdirs
+                            and subdir != "noarch"
+                        ):
                             package_subdirs.add(subdir)
         if len(package_subdirs) == 1:
             package_platform = package_subdirs.pop()
@@ -3207,7 +3211,7 @@ class LockfileInstallPlan:
         return plan
 
     @contextmanager
-    def open_prefix(self) -> Iterator[Callable[[], None]]:
+    def open_prefix(self) -> Generator[Callable[[], None]]:
         """Create or reopen the planned prefix through an anchored parent."""
         self.validate_workspace_generation()
         expected = self.expected_prefix_identity

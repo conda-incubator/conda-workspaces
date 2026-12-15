@@ -324,8 +324,10 @@ def test_load_lockfile_data_rejects_unsupported_yaml_values(content: str) -> Non
 @pytest.mark.parametrize(
     "metadata",
     [
-        '<<: {url: "https://user:TEST_ONLY_SECRET@example.invalid/file"}\n'
-        "url: https://example.invalid/file\n",
+        (
+            '<<: {url: "https://user:TEST_ONLY_SECRET@example.invalid/file"}\n'
+            "url: https://example.invalid/file\n"
+        ),
         "url: https://example.invalid/file # TEST_ONLY_SECRET\n",
     ],
     ids=["hidden-merge", "comment"],

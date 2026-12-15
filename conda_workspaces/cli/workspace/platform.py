@@ -121,8 +121,10 @@ def execute_platform(
                     f"Platform '{platform}' is still used by features: "
                     + ", ".join(references),
                     hints=[
-                        "Remove those feature references before removing the workspace"
-                        " target and its platform settings."
+                        (
+                            "Remove those feature references before removing the"
+                            " workspace target and its platform settings."
+                        )
                     ],
                 )
 
@@ -231,8 +233,10 @@ def execute_platform(
                         "The lockfile is not current for the existing manifest.",
                         hints=[
                             stale_reason,
-                            f"Run '{quote_for_shell(*command)}' before editing"
-                            " platforms.",
+                            (
+                                f"Run '{quote_for_shell(*command)}' before editing"
+                                " platforms."
+                            ),
                         ],
                     )
             rendered = render_lockfile(

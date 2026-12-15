@@ -49,8 +49,10 @@ def execute_shell(args: argparse.Namespace) -> int:
         raise CondaWorkspacesError(
             "Cannot safely activate a workspace path containing shell metacharacters.",
             hints=[
-                "Use a workspace path without quotes, shell expansion characters,"
-                " or control characters."
+                (
+                    "Use a workspace path without quotes, shell expansion characters,"
+                    " or control characters."
+                )
             ],
         )
 

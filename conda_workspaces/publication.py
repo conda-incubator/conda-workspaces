@@ -24,7 +24,7 @@ from .paths import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable, Generator
     from typing import BinaryIO
 
     from .context import WorkspaceContext
@@ -255,7 +255,7 @@ class WorkspacePublication:
         validate_identity: Callable[[], None],
         *,
         root_descriptor: int | None = None,
-    ) -> Iterator[None]:
+    ) -> Generator[None]:
         """Hold conda's byte lock after validating its anchored identity."""
         validate_identity()
         if os.fstat(stream.fileno()).st_nlink != 1:
@@ -288,7 +288,7 @@ class WorkspacePublication:
         self,
         *,
         expected_root_generation: tuple[int, int, int, int, int, int] | None = None,
-    ) -> Iterator[None]:
+    ) -> Generator[None]:
         """Lock publication and reject a concurrently changed manifest."""
         if self._guarded:
             raise RuntimeError("Workspace publication guard is already held")
