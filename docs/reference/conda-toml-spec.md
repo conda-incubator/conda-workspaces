@@ -343,7 +343,7 @@ either a command string or a *task table*.
 | `cmd` | string or array of string | Command to execute.  Omit to define an alias whose only purpose is `depends-on`. |
 | `args` | array of *task arg* | Named arguments with optional defaults. |
 | `depends-on` | array of *task dep* | Tasks to run before this one. |
-| `cwd` | string | Working directory for the task. |
+| `cwd` | string | Working directory for the task. A relative path starts from the directory that contains the manifest. |
 | `env` | table of `string -> string` | Environment variables to set. |
 | `description` | string | Human-readable description. |
 | `inputs` | array of string | Glob patterns for cache inputs. |

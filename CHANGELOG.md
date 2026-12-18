@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+### Fixed
+
+- Resolve a task's relative `cwd` against the manifest's directory instead of
+  the caller's current directory, as pixi does. `--cwd` on the command line
+  still resolves against the caller's directory. (#237)
+
 ## 0.14.0 — 2026-12-15
 
 ### Fixed

@@ -308,7 +308,8 @@ def execute_run(args: argparse.Namespace, *, console: Console | None = None) -> 
             for k, v in task.env.items()
         }
 
-        cwd = Path(getattr(args, "cwd", None) or task.cwd or task_base_dir)
+        # --cwd is relative to the caller, a task's own cwd to its task file (as pixi).
+        cwd = Path(getattr(args, "cwd", None) or task_base_dir / (task.cwd or "."))
         clean_env = getattr(args, "clean_env", False) or task.clean_env
 
         rendered_inputs = render_list(

@@ -406,7 +406,7 @@ colorama = ">=0.4"
 | `cmd` | `string` or `list[string]` | Command to execute. Omit for aliases. |
 | `args` | `list` | Named arguments with optional defaults. |
 | `depends-on` | `list` | Tasks to run before this one. |
-| `cwd` | `string` | Working directory for the task. |
+| `cwd` | `string` | Working directory for the task. A relative path starts from the manifest's directory, or from the current directory when no manifest is found. |
 | `env` | `dict` | Environment variables to set. |
 | `description` | `string` | Human-readable description. |
 | `inputs` | `list[string]` | Glob patterns for cache inputs. |
