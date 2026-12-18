@@ -3,252 +3,205 @@
 # Published workspace references
 
 :::{note}
-This is the proposed publication convention for
-[#211](https://github.com/conda-incubator/conda-workspaces/issues/211).
-Named lookup, the settings, and the CLI options specified here await
-implementation in [#212](https://github.com/conda-incubator/conda-workspaces/issues/212).
-Direct archive URLs already work with `conda workspace quickstart`.
+This page specifies a proposed feature. Named lookup, the
+`workspace_default_source` setting, and the `--source` option are tracked in
+[#212](https://github.com/conda-incubator/conda-workspaces/issues/212) and
+are not implemented yet. Direct archive URLs already work with
+`conda workspace quickstart`.
 :::
 
-The proposed everyday command selects a published starting snapshot:
+A published reference names a workspace archive at a configured source:
 
 ```sh
 conda workspace quickstart example-org/analysis
 ```
 
-The configured source selects its default revision. An explicit revision
-selects a particular publication:
+The source chooses the default revision. A reference can also name one:
 
 ```sh
 conda workspace quickstart example-org/analysis:2026.11.06.1
 ```
 
-Resolution produces an existing workspace archive and any declared receipt.
-Quickstart restores it into a new directory, installs the selected environment
-from its lockfile, and opens a shell. `--target`, `-e`, `--no-shell`, and JSON
-output retain their [archive quickstart behavior](cli.md).
-The archive filename determines the default destination, including when the
-requested publication name differs from that filename.
+Quickstart resolves the reference to a workspace archive and, when the source
+declares one, a receipt. It restores the archive into a new directory,
+installs the selected environment from its lockfile, and opens a shell.
+`--target`, `-e`, `--no-shell`, and JSON output behave as they do for
+[archive URLs](cli.md). The archive filename sets the default destination
+directory.
 
-The saved origin identifies the download. Local edits do not change that
-record. `conda workspace install`, `update`, and `lock` continue to operate on
-the restored workspace without consulting its publication source. Repeating
-quickstart requires a new destination.
+The reference selects a starting snapshot. `conda workspace install`,
+`update`, and `lock` operate on the restored workspace and never contact the
+publication source. Quickstart refuses an occupied destination, so repeating
+the command needs a new one.
 
-An immutable publication revision does not freeze the restored conda prefixes.
-Conda's frozen-prefix marker from
-[CEP 22](https://github.com/conda/ceps/blob/main/cep-0022.md) and workspace
-lockfile options are separate mechanisms. Named bootstrap creates no
-`conda-meta/frozen` marker.
+An immutable revision describes the published archive. It does not freeze the
+restored environments, and quickstart writes no `conda-meta/frozen` marker
+([CEP 22](https://github.com/conda/ceps/blob/main/cep-0022.md)).
+
+On this page, the client is conda-workspaces and a publisher is whoever
+maintains a source.
 
 ## Publication approach
 
-Version 1 uses one JSON publication document per workspace, served through
-ordinary HTTP or HTTPS. Its revision entries point to existing archive and
-receipt files. HTTPS is the default in examples and recommended for hosts.
-HTTP and redirects retain the agreed
+Version 1 uses one JSON document per workspace, served over HTTP or HTTPS.
+Each revision entry points to an archive file and an optional receipt file.
+Examples use HTTPS. Plain HTTP and redirects follow the
 [remote archive transport policy](archive-receipts.md).
 
 | Approach | What it supplies | Work still needed | Decision |
 | --- | --- | --- | --- |
-| Static HTTPS files | Ordinary file hosting, existing conda downloads, one lookup document | A small reference and descriptor format | Use for version 1 |
+| Static HTTPS files | Ordinary file hosting, conda's downloads, one lookup document | A small reference and descriptor format | Use for version 1 |
 | OCI distribution with ORAS | Registry manifests, blobs, tags, digests, and platform descriptors | Registry client integration, workspace media types, default selection, and receipt association | Keep as a possible later transport |
-| Service-specific APIs | Existing discovery and service build identities | An adapter for each service | Allow optional discovery outside generic retrieval |
+| Service-specific APIs | A service's own discovery and build identities | An adapter for each service | Leave outside quickstart |
 
-[ORAS pull](https://oras.land/docs/commands/oras_pull/) supports tags and
-digests, and the [OCI distribution protocol](https://github.com/opencontainers/distribution-spec/blob/v1.1.1/spec.md#pull)
-is vendor neutral. Static files fit the existing download path without adding
-a registry client. The design borrows OCI's separation of reference names
-from [content digests](https://github.com/opencontainers/image-spec/blob/v1.1.1/descriptor.md).
-The [open conda OCI proposal](https://github.com/conda/ceps/pull/115) covers
-packages and channel metadata. Workspace media types, receipt associations,
-and reference mapping would need a separate specification before native OCI
-retrieval could replace this HTTP convention.
+Static files reuse the archive download path and need no registry client.
+The [OCI distribution protocol](https://github.com/opencontainers/distribution-spec/blob/v1.1.1/spec.md#pull)
+is vendor neutral and [ORAS](https://oras.land/docs/commands/oras_pull/)
+pulls by tag or digest, but workspace media types and receipt association
+would need their own specification first. The
+[open conda OCI proposal](https://github.com/conda/ceps/pull/115) covers
+packages and channel metadata. Prior art is collected in
+[#207](https://github.com/conda-incubator/conda-workspaces/issues/207).
 
-[Conda-store's download CLI](https://github.com/conda-incubator/conda-store/blob/main/conda-store/conda_store/_internal/cli.py)
-resolves `namespace/name` to `current_build_id`, or accepts an explicit build
-ID belonging to that environment. This supports a source-defined default
-instead of assuming a universal `latest` tag. Conda-store's downloadable
-conda-pack archives are not automatically workspace archives.
-
-[Nebi's OCI bundle import](https://nebi.nebari.dev/registry-setup/) can restore
-pixi manifests, locks, and assets without a Nebi server. Its
-[CLI separates registry import from server synchronization](https://nebi.nebari.dev/cli-reference/).
-That is useful workflow precedent. Neither Nebi bundles nor pixi-pack files
-become conda-workspaces archives by adopting their reference syntax.
+A service with its own API can serve this convention directly or give users
+an archive URL. Quickstart has no extension point for service-specific
+discovery.
 
 ## Reference syntax and input classification
 
-A published reference is `owner/name` or `owner/name:selector`. There is
-exactly one slash and, when present, exactly one colon after `name`.
+A published reference is `owner/name` or `owner/name:revision`, with exactly
+one slash and at most one colon.
 
-| Component | Version 1 grammar |
+| Component | Grammar |
 | --- | --- |
-| Owner and name | 1 to 64 lowercase ASCII letters, digits, dots, underscores, or hyphens, starting and ending with a letter or digit |
-| Revision or tag selector | 1 to 128 ASCII letters, digits, dots, underscores, plus signs, or hyphens, starting with a letter or digit |
-| Source alias | 1 to 64 lowercase ASCII letters, digits, underscores, or hyphens, starting with a letter |
+| Owner and name | 1 to 64 lowercase ASCII letters, digits, underscores, or hyphens, starting and ending with a letter or digit |
+| Revision | 1 to 128 ASCII letters, digits, dots, underscores, plus signs, or hyphens, starting with a letter or digit |
 
-Names and selectors are compared exactly. Clients do not case-fold,
-percent-decode, perform Unicode normalization, or interpret selectors as
-version ranges, dates, branches, or hashes. Empty components, whitespace,
-percent escapes, backslashes, and additional path components are invalid in
-a named reference. Slashes in URL inputs retain their URL meaning.
+Owner and name exclude dots. A reference therefore cannot end in `.conda` or
+`.tar.gz`, and a URL typed without its scheme, such as
+`files.example.org/analysis.tar.gz`, fails as a malformed reference.
 
-The future parser applies the following rules in order, before any network
-request, source lookup, or check for a local file:
+Clients compare all three components exactly, without case folding, percent
+decoding, or Unicode normalization. A revision is an opaque name. Clients do
+not read it as a version range, date, branch, or hash.
 
-1. Explicit input selectors win. `--published` requires one valid named
-   reference. `--archive` keeps its current meaning of one remote archive URL.
-   `--package` treats all positionals as package specifications. These three
-   flags are mutually exclusive. They select interpretation, not a fallback.
-2. `--copy` and `--clone` select a local manifest source. Their positionals
-   remain package specifications. They conflict with `--published`,
-   `--archive`, and `--source`.
-3. Preserve conda's explicitly qualified package syntax, including
-   `channel::package` and bracketed selectors such as
-   `numpy[url=https://packages.example.org/numpy-2.0-0.conda]`. Validate these
-   with `MatchSpec`. Do not identify them merely by finding a URL substring.
-4. Keep #210's URL classification. Registered package URLs remain package
-   inputs, including `.conda` and `.tar.bz2`. Recognized workspace archive
-   URLs select restoration. `--archive` disambiguates a `.tar.bz2` archive.
-   An unsupported URL produces an error.
-5. Recognize explicit local path syntax: a POSIX absolute path, a Windows
-   drive or UNC path, or a value beginning with `./`, `../`, `~/`, or their
-   Windows separator equivalents. A supported local package filename remains
-   a package input. Other paths require `--copy PATH` or `--clone PATH`.
-   Positional local workspace archives are not added by this design.
-6. A relative filename ending in a registered conda package suffix remains
-   a local package input, even if it has the form `owner/name`.
-7. A token matching the named-reference grammar selects a published workspace.
-   It must be the only positional. Every remaining token goes through the
-   existing package-specification path.
+Quickstart classifies each positional with the first rule that matches,
+before any network request or filesystem check:
+
+1. A token using conda's `channel::package` or bracketed-selector syntax,
+   such as `numpy[url=https://packages.example.org/numpy-2.0-0.conda]`, is a
+   package specification. Quickstart validates it with `MatchSpec`. A URL
+   inside the brackets does not make the token a URL input.
+2. A URL whose filename ends in `.conda` or `.tar.bz2` is a package URL. A
+   URL whose filename ends in `.tar.zst`, `.tar.zstd`, `.tar.gz`, or `.tgz`
+   is a workspace archive. `--archive` selects the archive reading for
+   `.tar.bz2`. Any other URL is an error.
+3. A POSIX absolute path, a Windows drive or UNC path, or a token starting
+   with `./`, `../`, `~/`, or their Windows separator forms is a local path.
+   A path to a `.conda` or `.tar.bz2` file is a package input. Any other
+   path is an error that points to `--copy PATH`. Quickstart takes no local
+   workspace archive as a positional. `conda workspace unarchive` restores
+   those.
+4. A relative path ending in `.conda` or `.tar.bz2`, such as
+   `downloads/pkg-1.0-0.conda`, is a local package input.
+5. Any other token containing `/` is a published reference and MUST match
+   the grammar above. A token that does not match is an error that shows the
+   grammar. It is never passed on as a package specification.
+6. Every remaining token is a package specification.
+
+A published reference MUST be the only positional. It conflicts with
+`--archive`, `--receipt`, `--copy`, and `--clone`, and with the options that
+archive quickstart rejects: `--file`, `--format`, `--name`, `--platform`,
+`--channel`, `--override-channels`, `--force-reinstall`, and `--frozen`.
+`--locked` is accepted and redundant. `--target` and `--allow-large-archive`
+apply to the resolved archive.
 
 | Input | Interpretation |
 | --- | --- |
-| `example-org/analysis` | Named publication, even if a local directory has that name |
-| `example-org/analysis:stable` | Named publication with an explicit selector |
-| `conda-forge::numpy` | Conda package specification |
+| `example-org/analysis` | Published reference, even if a local directory has that name |
+| `example-org/analysis:2026.11.06.1` | Published reference with an explicit revision |
+| `Example-Org/analysis` | Error: malformed reference |
+| `files.example.org/analysis.tar.gz` | Error: malformed reference |
+| `conda-forge::numpy` | Package specification |
 | `https://conda.anaconda.org/conda-forge::numpy` | URL-qualified package specification |
 | `https://files.example.org/analysis.tar.gz` | Workspace archive URL |
 | `https://files.example.org/pkg-1.0-0.tar.bz2` | Package URL unless `--archive` is supplied |
 | `downloads/pkg-1.0-0.conda` | Local package path |
-| `--published team/package.conda` | Publication whose name collides with a package suffix |
-| `--package team/package` | Package-specification interpretation, subject to conda validation |
 | `--copy team/analysis numpy` | Copy that local manifest and add `numpy` |
 | `./team/analysis` | Local-path error pointing to `--copy` |
 
-Malformed inputs never trigger a second interpretation after a failed
-request. Multiple publications, or a publication mixed with package specs,
-fail before retrieval. Named bootstrap retains archive quickstart's option
-conflicts, including `--file`, `--format`, package-editing options, and
-`--frozen`. `--locked` remains accepted and redundant.
+After a failed request, quickstart never tries a second reading of the same
+input.
 
 (workspace-source-configuration)=
 
 ## Source configuration
 
-Register two settings with conda's
+The plugin registers one setting through conda's
 [`conda_settings` hook](https://docs.conda.io/projects/conda/en/stable/dev-guide/plugins/settings.html):
 
 | Setting under `plugins` | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `workspace_sources` | Map from source alias to base URL | Empty map | Optional names for publication roots |
-| `workspace_default_source` | String | Empty string | Alias or base URL used when `--source` is absent |
+| `workspace_default_source` | String | Empty string | Base URL used for named lookups when `--source` is absent |
 
-`workspace_sources` uses
-`MapParameter(PrimitiveParameter("", element_type=str))` and
-`workspace_default_source` uses `PrimitiveParameter("", element_type=str)`.
-Read effective settings through `context.plugins`. Conda owns configuration
-file precedence, map merging, environment overrides, and parameter type
-validation. The resolver validates alias and URL syntax when selecting a
-source. Source resolution must work before a `WorkspaceContext` exists.
+The parameter is `PrimitiveParameter("", element_type=str)`, read through
+`context.plugins`. Conda handles configuration file precedence, environment
+overrides, and type validation. Source resolution runs before any
+`WorkspaceContext` exists.
 
-There is no built-in host. Do not select the only configured alias implicitly.
-When no usable default exists, report one setup action, with the placeholder
-identified as the user's publication root:
+There is no built-in source. When the setting is empty and `--source` is
+absent, quickstart fails and shows the setup command, with the URL marked as
+a placeholder for the user's own source:
 
 ```sh
 conda config --set plugins.workspace_default_source https://workspaces.example.org/
 ```
 
-That setting is sufficient for subsequent `quickstart owner/name` commands.
-Aliases are optional:
-
-```yaml
-plugins:
-  workspace_sources:
-    lab: https://research.example.org/workspaces/
-    community: https://community.example.net/catalog/
-  workspace_default_source: lab
-```
-
-The equivalent alias setup uses existing conda configuration commands:
+`--source URL` overrides the setting for one invocation:
 
 ```sh
-conda config --set plugins.workspace_sources.lab https://research.example.org/workspaces/
-conda config --set plugins.workspace_default_source lab
-```
-
-For named inputs, `--source ALIAS_OR_URL` overrides the configured default:
-
-```sh
-conda workspace quickstart example-org/analysis --source community
 conda workspace quickstart example-org/analysis --source https://other.example.org/catalog/
 ```
 
-An explicit archive URL selects its own location and does not read source
-configuration. Combining it, package inputs, or local copying with `--source`
-is an error. Unknown aliases and invalid selected URLs fail without trying
-another source. Direct archive retrieval does not resolve or validate unused
-aliases or source URLs. Normal conda configuration parsing and type errors
-still apply.
+`--source` applies to published references only. Combining it with an archive
+URL, package specifications, or `--copy` is an error. An archive URL never
+reads the setting, so an invalid value there does not break direct retrieval.
 
-A base URL is an absolute HTTP or HTTPS URL with a hostname and optional path.
-It cannot contain user information, a query, a fragment, or embedded
-Anaconda token components. Append a trailing slash when absent. Reject
-literal or percent-encoded dot path components, separators within encoded
-components, and control characters. A source alias always maps directly to
-a URL, never to another alias.
+A base URL is an absolute HTTP or HTTPS URL with a hostname and an optional
+path. Clients append a trailing slash when it is missing. Clients MUST reject
+a base URL that contains user information, a query, a fragment, an embedded
+Anaconda token, dot path segments (literal or percent-encoded),
+percent-encoded separators, or control characters.
 
-Package `channel_alias`, `channels`, `default_channels`, `custom_channels`,
-and channel priority keep their existing package-resolution meaning. A
-workspace source is never inferred from them. Conda's
-[channel alias setting](https://docs.conda.io/projects/conda/en/stable/user-guide/configuration/settings.html#channel-alias-set-a-channel-alias)
-is precedent for configurable name expansion, not an endpoint for these
-publications.
+Conda's channel settings (`channel_alias`, `channels`, `default_channels`,
+and `custom_channels`) keep their package meaning. Clients never derive a
+workspace source from them.
 
 ## Static publication convention, version 1
 
-A normalized source base `B` publishes the reference `owner/name` at:
+For a source base `B`, the reference `owner/name` is published at:
 
 ```text
 B + v1/owner/name/index.json
 ```
 
 For `B = https://research.example.org/workspaces/` and
-`example-org/analysis`, the only metadata request is:
+`example-org/analysis`, the client requests:
 
 ```text
 https://research.example.org/workspaces/v1/example-org/analysis/index.json
 ```
 
-This document contains the default, revisions, and tags in one response.
-The client validates it and resolves the requested selector once from that
-response. It does not fetch a separate tag document, list a directory,
-negotiate a provider API, or search another host.
+This is the only metadata request. The document lists every revision, and the
+client resolves the reference from it once.
 
-The following descriptor is illustrative. A publisher must replace the
-example digests and byte counts with those of its actual files:
+The digests and sizes in this example are placeholders:
 
 ```json
 {
   "version": 1,
   "name": "example-org/analysis",
-  "default": "stable",
-  "tags": {
-    "stable": "2026.11.06.1",
-    "latest": "2026.11.06.1"
-  },
+  "default": "2026.11.06.1",
   "revisions": {
     "2026.11.06.1": {
       "archive": {
@@ -261,8 +214,7 @@ example digests and byte counts with those of its actual files:
         "url": "https://files.example.org/analysis-2026.11.06.1.tar.zst.receipt.json",
         "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
         "size": 2048
-      },
-      "platforms": ["linux-64", "osx-arm64", "win-64"]
+      }
     }
   }
 }
@@ -273,243 +225,159 @@ example digests and byte counts with those of its actual files:
 | Field | Requirement |
 | --- | --- |
 | `version` | Required integer `1` |
-| `name` | Required exact `owner/name` that was requested |
-| `revisions` | Required nonempty object mapping immutable revision names to entries |
-| `tags` | Optional object mapping tag names directly to existing revision names |
-| `default` | Optional revision or tag name, which must exist when supplied |
+| `name` | Required, exactly the `owner/name` that was requested |
+| `revisions` | Required nonempty object mapping revision names to entries |
+| `default` | Optional revision name, which MUST exist in `revisions` |
 | Entry `archive` | Required archive descriptor |
-| Entry `receipt` | Optional descriptor for an existing archive receipt |
-| Entry `platforms` | Optional nonempty array of distinct conda platform subdir strings |
+| Entry `receipt` | Optional descriptor for the archive's receipt |
 
-Revision names and tag names use the selector grammar. Their sets must be
-disjoint. Tags cannot refer to other tags. Each archive descriptor requires
-`type`, `url`, `sha256`, and `size`. Each receipt descriptor requires `url`,
-`sha256`, and `size`. Version 1 rejects unknown fields, duplicate JSON object
-keys, null values, wrong types, non-finite numbers, and unsupported versions.
-JSON booleans are not integers for `version` or `size`.
+Revision names use the revision grammar. An archive descriptor requires
+`type`, `url`, `sha256`, and `size`. A receipt descriptor requires `url`,
+`sha256`, and `size`.
 
-Host catalog fields such as descriptions, README content, licenses, owner
-profiles, and search results belong in a separate response or page. They
-cannot be added to this strict version 1 document. This rule does not apply
-to extensible conda package records inside locks or receipts.
+Clients MUST reject a document with an unsupported `version`, a `name` that
+differs from the request, duplicate object keys, non-finite numbers, or a
+known field that is null or has the wrong type. A JSON boolean is not an
+integer for `version` or `size`.
 
-Publication documents are UTF-8 JSON objects of at most 1 MiB. Limit nesting
-to eight containers and the combined number
-of revision and tag entries to 4,096. These limits are independent of
-`--allow-large-archive`. Fetch metadata through the shared bounded download
-path and reject HTML error pages as malformed metadata. Servers should send
-`Content-Type: application/json`, but generic static-host content types are
-accepted when the body validates.
+Clients MUST ignore unknown fields. A later revision of this convention can
+then add fields. A change that older clients cannot safely ignore will be
+published under `v2/`.
 
-Descriptor URLs must be absolute HTTP or HTTPS URLs with a hostname, without
-user information or fragments. Query strings, including expiring signed URLs,
-are permitted. A descriptor cannot define request headers, credentials,
-configuration changes, or verification exemptions. URLs on another host use
-that host's own conda authentication settings when fetched directly.
-Redirects use the existing archive download policy, which strips credential
-headers when the origin changes. Do not assume a redirect selects a new
-destination-specific authentication handler.
+A publication document is a UTF-8 JSON object of at most 1 MiB, fetched
+through the bounded download path. `--allow-large-archive` does not raise
+that limit. Publishers SHOULD send `Content-Type: application/json`. Clients
+accept any content type when the body validates, because static hosts often
+send a generic one.
 
-The archive type is exactly `conda-workspaces-archive-v1`. This identifies the
-existing workspace archive layout and supported manifest formats. It does
-not introduce another archive format. The decoded URL basename must be a
-safe single filename ending in `.tar.zst`, `.tar.zstd`, `.tar.gz`, `.tgz`, or
-`.tar.bz2`. Named resolution has already selected an archive, so `.tar.bz2`
-needs no `--archive` flag here. Preserve that basename during download for
-receipt subject matching. Redirects cannot rename it or choose the target.
+Descriptor URLs MUST be absolute HTTP or HTTPS URLs with a hostname and
+without user information or a fragment. Query strings are allowed, which
+permits expiring signed URLs. A URL on another host uses that host's conda
+authentication settings. Redirects follow the archive download policy, which
+strips credential headers when the origin changes. Publishers SHOULD NOT rely
+on a redirect picking up the destination host's authentication handler.
+
+The archive `type` MUST be `conda-workspaces-archive-v1`, which names the
+current workspace archive layout. The decoded URL filename MUST be a single
+safe filename ending in `.tar.zst`, `.tar.zstd`, `.tar.gz`, `.tgz`, or
+`.tar.bz2`. A published `.tar.bz2` archive needs no `--archive` flag. The
+client saves the download under that filename, because receipts match on it.
+A redirect cannot change the name.
 
 `sha256` is 64 lowercase hexadecimal characters. `size` is a positive integer
-count of file bytes, excluding HTTP framing. The existing bounded downloader
-requests identity HTTP content encoding and rejects other content encodings.
-Hosts must serve metadata, archives, and receipts accordingly. Archive
-compression such as `.tar.zst` remains part of the file bytes. Check size and
-digest before archive decompression or receipt JSON parsing. Do not hash a
-reserialized receipt or extracted files in place of the downloaded objects.
-Existing archive and receipt limits still apply, even if a descriptor claims
-a larger size. A mismatch is fatal.
+count of file bytes. Both describe the file as served, so archive compression
+is part of the bytes. Publishers MUST serve documents, archives, and receipts
+with identity HTTP content encoding. The downloader requests it and rejects
+any other encoding.
 
-`platforms` advertises the union of installation target subdirs available
-across the published environments. Derive it from the manifest and lockfile
-environment targets, not package subdirs. Exclude `noarch`, as required for
-environment targets by [CEP 24](https://github.com/conda/ceps/blob/main/cep-0024.md).
-Compare it with the same effective target platform used by the existing
-archive installer, including conda configuration overrides. If that target
-is absent, reject the selection before downloading the archive. If the field
-is absent, defer the check to the archive.
+The client MUST check size and digest before it decompresses an archive or
+parses a receipt. A mismatch is fatal. The usual archive and receipt size
+limits apply even when a descriptor claims a larger size.
 
-This is an early filter, not a claim that the physical machine can run every
-package. The manifest, lockfile, and `LockfileInstallPlan.validate_virtual_packages`
-remain authoritative for the selected environment and its OS, CPU, and GPU
-requirements. No platform-specific artifact routing, solver fallback, or
-choice among several archives is introduced.
+### Default revision and immutability
 
-### Defaults, tags, and immutable identities
+Without a revision, the client uses `default`. If the document has no
+`default`, the client fails and asks for `owner/name:revision`. It never
+picks a revision by sorting or position. An unknown revision is an error.
 
-An omitted selector uses `default`. If `default` is absent, fail with guidance
-to pass `owner/name:revision`. Never guess `latest`, choose the highest version,
-or use the first revision in the document. An explicit selector chooses its
-revision entry or follows one tag to its revision. Unknown selectors fail.
+- A publisher MUST NOT reassign a revision name to different archive bytes,
+  and MUST NOT add, replace, or remove that revision's receipt. Either change
+  needs a new revision name.
+- A publisher MAY move `default` to another revision.
+- A publisher MAY replace a descriptor URL, for example to refresh an
+  expiring one, as long as the digests, sizes, and filenames stay the same.
+- A publisher MAY remove a revision. Clients then report it as unknown.
 
-A publisher must never reassign a revision name to different archive bytes
-or change its receipt association. Tags and `default` may change. `latest`
-has no special client behavior and exists only when the source declares it.
-To retain a reproducible selection, keep the canonical revision name, source
-base, archive digest, and any declared receipt digest. The digest identifies
-the bytes even if the URL is replaced or expires. A publisher may refresh an
-expiring URL while preserving that revision's content digests and filenames.
-It must preserve the advertised environment targets as well. Adding a receipt
-to a receipt-free revision, replacing a receipt, or changing the archive
-requires a new revision.
+`default` might point to `2026.11.06.1` today and `2026.11.20.1` later. One
+invocation resolves it once and verifies the download against that entry's
+digests. To select the same snapshot again, pass the revision name. A caller
+that also keeps the archive digest can detect a publisher that reassigned
+the name.
 
-For example, `analysis:stable` might resolve to revision `2026.11.06.1` today
-and `2026.11.20.1` later. An invocation freezes one entry and verifies the
-downloaded archive and declared receipt against its digests. It must not
-resolve `stable` again during installation. `analysis:2026.11.06.1` selects
-the immutable publication by name. Keeping the digest also lets another tool
-detect a publisher that violates the immutable-revision rule.
+Descriptor digests bind the download to the lookup response. They are not
+receipt verification, and they do not authenticate the publisher.
 
-The digest checks bind retrieval to the lookup response. They do not mark a
-receipt-free operation as receipt-verified, authenticate the publisher, or
-add a standalone checksum CLI option. Direct archive URLs retain their
-existing optional-receipt policy.
-
-Version 1 clients do not persist publication documents or use stale metadata
-after a failed request. Request revalidation with `Cache-Control: no-cache`.
-Publishers should do the same for `index.json`. Independent fresh quickstart
-invocations may see different tag targets. Offline named lookup fails before
-network access. Ordinary package caching is unaffected.
+Clients MUST NOT cache publication documents or reuse one after a failed
+request. They send `Cache-Control: no-cache`, and publishers SHOULD serve
+`index.json` with the same header. In offline mode a named lookup fails
+before any network access.
 
 (publication-receipt-selection)=
 
 ## Receipt selection and verification
 
-Apply the policy from
-[#208](https://github.com/conda-incubator/conda-workspaces/issues/208)
-to the resolved archive:
+The source decides whether a receipt applies, following the policy agreed in
+[#208](https://github.com/conda-incubator/conda-workspaces/issues/208):
 
-| Source declaration | Explicit receipt option | Required checks |
-| --- | --- | --- |
-| Absent | Absent | Normal archive and package checks, plus descriptor size and digest |
-| Present | Absent | Automatically retrieve and fully verify the declared receipt |
-| Absent | `--receipt` | Derive and require the conventional sibling |
-| Absent | `--receipt PATH` or `--receipt URL` | Require the specified receipt |
-| Present | Any explicit receipt selection | Require both the declared and explicitly selected receipt |
-
-Bare `--receipt` always means the conventional sibling of the resolved
-archive URL. It does not mean "accept whichever receipt the source declares".
-As for direct URLs, a query or fragment that prevents reliable sibling
-derivation requires an explicit receipt location. If a declared and explicit
-remote location are exactly the same URL, retrieve it once. Otherwise, obtain
-both. Do not deduplicate on redacted URLs, which can hide different credentials
-or query parameters.
-
-Every selected receipt's whole-archive digest must pass before archive
-inspection or extraction. Then each receipt must pass the existing manifest,
-lockfile, and package-inventory checks against the single extraction staging
-tree. For installation, every receipt must bind the root manifest and
-`conda.lock` actually selected by the installer. Verifying other files in the
-same tree is insufficient. Receipts need not be byte-identical.
-The source-declared receipt must also match its descriptor size and digest.
-`--require-sha256` applies to every selected receipt's package records. A
-source declaration satisfies its requirement for a selected receipt even
-without a `--receipt` flag. With no receipt selected, the flag is an error.
-
-For every bundled package staged for installation, every selected receipt
-must satisfy the existing bundled-package identity and cache-metadata checks.
-Missing or conflicting package metadata fails verification. Do not select
-one receipt's inventory to bypass another receipt's checks.
-
-All required checks finish before publishing the target, staging bundled
-packages for installation, or starting installation or a shell. Failure of
-any selected receipt aborts the operation. There is no flag to drop a source
-declaration. Without a declared or requested receipt, do not request a sibling,
-do not stage bundled packages, and report `verified: false`.
-
-The existing receipt verifier owns receipt format and inventory validation.
-Supporting several selected receipts must reuse those checks and the same
-staged files. It must not create a second extraction or receipt parser.
-Unsigned receipts and source descriptors establish consistency with the
-selected source. They do not independently authenticate a publisher.
-
-[CEP 27](https://github.com/conda/ceps/blob/main/cep-0027.md) defines conda
-package publish attestations, and
-[CEP 50](https://github.com/conda/ceps/blob/main/cep-0050.md) defines their
-distribution. Neither defines the workspace receipt predicate or which
-workspace publishers a client should trust. Future workspace signatures or
-appendable attestations need an explicit format and verification policy.
-They must not silently change a revision's immutable receipt association.
-
-## Resolution result and saved origin
-
-Resolution is independent of workspace manifest parsing. It returns the
-requested reference, selected source, requested selector, canonical revision,
-archive descriptor, optional platforms, and selected receipt locations.
-Only the shared archive path interprets the downloaded archive and manifests.
-
-After all verification succeeds, write a versioned origin record to
-`.conda/workspace-origin.json` in the extraction staging tree before publishing
-the target or starting installation. If writing fails, fail restoration and
-remove staging as usual. This ensures an installation failure still leaves
-the restored workspace with its original download identity.
-
-| Origin field | Stored value |
+| Source declares a receipt | Client behavior |
 | --- | --- |
-| `version` | Integer `1` |
-| `requested_reference` | Original valid `owner/name[:selector]` |
-| `source_alias` | Selected alias, or null when a base URL was selected directly |
-| `source_url` | Selected normalized source base, redacted |
-| `publication_url` | Requested lookup URL, redacted |
-| `requested_selector` | Explicit selector, or null for the source default |
-| `selected_selector` | Selector chosen from the request or `default` |
-| `resolved_revision` | Canonical immutable revision name |
-| `archive` | Object with `type`, `url`, `basename`, `sha256`, and `size` |
-| `receipts` | Array of objects with `selected_by`, `url`, `sha256`, and `size` |
-| `receipt_verified` | True only when at least one receipt was selected and all selected receipts verified |
+| No | Normal archive and package checks, plus descriptor size and digest. The client requests no sibling receipt, leaves bundled packages unstaged, and reports `verified: false`. |
+| Yes | The client downloads the declared receipt, checks its descriptor size and digest, and verifies it in full. Any failure aborts the operation. |
 
-In `archive`, `type` is `conda-workspaces-archive-v1`, `url` is the redacted
-archive URL, and `basename` is the filename used for receipt matching. Both
-`sha256` and `size` record the verified file bytes using the descriptor types.
+`--receipt` is an error with a published reference. To verify against another
+receipt, pass the archive URL from the JSON result to quickstart directly,
+where `--receipt` keeps its meaning. No option skips a declared receipt.
 
-Each receipt's `selected_by` is a nonempty array containing `"source"`,
-`"user"`, or both in that order, without duplicates. Its `url` is a redacted
-remote URL or null for a local receipt. Its `sha256` and `size` record the
-verified receipt file bytes using the descriptor types. A deduplicated
-download selected by both mechanisms has one entry with
-`"selected_by": ["source", "user"]`. With no selected receipts, `receipts`
-is an empty array and `receipt_verified` is false.
+`--require-sha256` applies to the declared receipt's package records. It is
+an error when the source declares no receipt.
 
-Do not store local receipt paths, raw publication documents, HTTP headers,
-credentials, URL queries, or fragments. Redacted URLs are descriptive and may
-not be replayable. Digests and the canonical revision retain the content
-identity. The file is a record of the original download, never an instruction
-to fetch or update anything.
+A declared receipt is verified in this order:
 
-Reserve this origin path for client-generated state. Named bootstrap must
-reject archive-supplied entries at that path and unsafe ancestors before
-writing. The implementation must exclude it when creating subsequent
-workspace archives, so a publisher cannot supply a counterfeit download
-record. Later workspace operations must neither trust it as authorization
-nor alter it to describe local edits.
+1. The receipt's whole-archive digest passes before the client inspects or
+   extracts the archive.
+2. The manifest, lockfile, and package-inventory checks pass against the
+   extraction staging tree. The receipt MUST bind the root manifest and the
+   `conda.lock` that the installer selects.
+3. Every bundled package staged for installation passes the receipt's
+   identity and cache-metadata checks.
 
-Quickstart's JSON result gains an `origin` object with the same fields. Keep
-existing `source` as the redacted archive URL and `artifact` as its basename.
-For compatibility, `receipt` identifies the declared receipt when present,
-otherwise the user-selected receipt. The complete set is in `origin.receipts`.
-`verified` is true only when all selected receipts verified. Human output
-reports the selected source, resolved revision, archive identity, and target.
+All checks finish before the client publishes the target directory, stages
+bundled packages, or starts installation or a shell. The receipt verifier
+owns the receipt format, as it does for
+[archive URLs](archive-receipts.md).
 
-`--dry-run` performs lookup, downloads, descriptor checks, receipt verification,
-and the existing locked-environment preview. It returns the prospective origin
-in JSON, but writes no target or persistent origin record. On an installation
-failure after restoration, retain the origin and use the existing recovery
-commands. Recovery never resolves a publication again.
+An unsigned receipt shows that the archive is consistent with what the source
+declared. It does not authenticate the publisher. Signing is tracked in
+[#62](https://github.com/conda-incubator/conda-workspaces/issues/62).
 
-## Independent host examples
+## Resolution result and JSON output
 
-A minimal workspace host consists of static object storage and a publishing
-job. The job creates an archive and optional receipt, uploads the final files,
-and atomically updates the workspace index. An institute can serve this tree
-from any static HTTPS host:
+Resolution does not parse workspace manifests. It returns the requested
+reference, the source base, the resolved revision, the archive descriptor,
+and the declared receipt descriptor. The archive path interprets the
+downloaded files.
+
+Quickstart's JSON result gains an `origin` object:
+
+| Field | Value |
+| --- | --- |
+| `requested_reference` | The `owner/name[:revision]` given on the command line |
+| `source_url` | Normalized source base, redacted |
+| `publication_url` | Lookup URL, redacted |
+| `resolved_revision` | Revision name the client selected |
+| `archive` | Object with `type`, `url` (redacted), `basename`, `sha256`, and `size` |
+| `receipt` | Object with `url` (redacted), `sha256`, and `size`, or null when the source declares none |
+
+The other keys keep their archive quickstart meaning. `source` is the
+redacted archive URL and `artifact` is its filename. `receipt` identifies the
+declared receipt, and `verified` is true only when a declared receipt
+verified. Human output reports the source, the resolved revision, the archive
+digest, and the target.
+
+Quickstart writes no origin record into the workspace. A caller that needs
+one keeps the JSON result. Redacted URLs may not be replayable. The revision
+name and the digests identify the content.
+
+`--dry-run` performs the lookup, the downloads, the descriptor checks, receipt
+verification, and the locked-environment preview. It returns the same
+`origin` object and creates no target. If installation or the shell fails
+after restoration, the target stays in place and the archive quickstart
+recovery commands apply. Recovery never resolves the reference again.
+
+## Host examples
+
+A host needs static file storage that answers GET requests, and a publishing
+job. An institute can serve this tree:
 
 ```text
 https://research.example.org/workspaces/
@@ -518,129 +386,78 @@ https://research.example.org/workspaces/
   artifacts/analysis-2026.11.06.1.tar.zst.receipt.json
 ```
 
-The publication's absolute descriptor URLs point to the two `artifacts/`
-files. Configure that root once, then bootstrap:
+The descriptors hold the absolute URLs of the two `artifacts/` files. A user
+configures the root once:
 
 ```sh
 conda config --set plugins.workspace_default_source https://research.example.org/workspaces/
 conda workspace quickstart example-org/analysis
 ```
 
-An independent community can host only the lookup document under its own
-root and use existing release storage for the archive:
+A community project can host only the lookup document and keep the archive in
+its release storage:
 
 ```text
 https://community.example.net/catalog/v1/example-org/analysis/index.json
 https://releases.example.net/example-org/analysis/2026.11.06.1/analysis.tar.gz
 ```
 
-Its descriptor points to that archive URL. If no receipt was published, omit
-the `receipt` field. The client then installs with normal package checks and
-leaves bundled packages unused:
+Its entry has no `receipt` field, so the client installs with normal package
+checks and leaves bundled packages unused:
 
 ```sh
 conda workspace quickstart example-org/analysis:2026.11.06.1 \
   --source https://community.example.net/catalog/ --target analysis-community --no-shell
 ```
 
-Publish archive and optional receipt files before replacing `index.json`.
-Compute each descriptor's size and SHA-256 from the final uploaded file bytes.
-Publish metadata atomically so clients receive either complete generation.
-Retain the artifacts referenced by published revisions, with immutable URLs
-where possible. Concurrent publishers must detect conflicting index updates
-so one publication cannot erase another. The size and entry limits apply to
-the whole index. A host approaching either limit must stop adding entries
-or introduce a separately specified protocol version, rather than silently
-removing pinned revisions to make room.
-Moving `default` or a tag changes future downloads only. Hosting requires
-ordinary GET requests and does not require a package channel, Anaconda client,
-upload API, directory listing, or server-side archive generation.
+A publishing job does three things:
 
-A larger host can add an authenticated upload API, owner permissions, and a
-searchable catalog while serving the same read protocol. Its workspace page
-can show available environments and target platforms, revision history,
-archive digests, receipt status, and a pinned quickstart command with an
-explicit source. Catalog metadata stays outside `index.json`. Receipt status
-must remain distinct from any independently verified publisher identity.
+1. It uploads the archive and any receipt, then computes each descriptor's
+   size and SHA-256 from the uploaded bytes.
+2. It replaces `index.json` atomically, so a client sees either the old
+   document or the new one.
+3. It detects a concurrent update, with an ETag or storage-generation
+   precondition or by serializing jobs, so one publication cannot erase
+   another.
 
-For immutable object storage, use paths such as
-`objects/sha256/<digest>/<original-basename>`. Keeping the original basename
-preserves receipt subject matching. Each revision fixes the archive, receipt
-association, and advertised environment targets. A publish operation checks
-those values before accepting an existing revision name. Concurrent index
-writes can use an ETag or storage-generation condition, or a serialized
-publishing job. Private metadata and artifact endpoints use the client's
-existing conda authentication settings for their respective URLs.
+Publishers SHOULD keep the files of every listed revision. Content-addressed
+paths such as `objects/sha256/<digest>/<original-filename>` keep URLs
+immutable and preserve the filename that receipts match on. The 1 MiB limit
+covers the whole index. A publisher close to it removes old revisions.
 
-An OCI registry may supply the host's storage if the host exposes ordinary
-HTTP archive downloads. That backend choice does not require an OCI client.
-Optional build workers belong to the publishing service and run only on an
-explicit build request. Looking up a workspace or inspecting its archive
-does not run its manifest tasks. The client installs the selected locked
-environment through conda.
+## Authentication and failures
 
-Hosting an archive does not make the host a package channel. Keep lockfile
-package locations and effective package metadata intact, including values
-patched in repodata. [CEP 15](https://github.com/conda/ceps/blob/main/cep-0015.md)
-already allows package metadata and artifacts on different hosts. Do not
-rewrite package URLs to the workspace source or reconstruct package records
-solely from embedded `info/index.json`.
+Lookups, archives, and receipts all go through conda sessions and the archive
+downloader. Proxy settings, TLS verification, client certificates, timeouts,
+retries, offline mode, and redirect handling apply unchanged.
 
-## Authentication, failures, and implementation scope
+Credentials stay in conda's
+[authentication handlers](https://docs.conda.io/projects/conda/en/stable/dev-guide/plugins/auth_handlers.html),
+which `channel_settings` can select for a publication host by URL. That
+selection does not turn the host into a package channel. Downloaded documents
+and manifests cannot change source configuration or relax verification.
 
-Keep named lookup in the existing workspace subcommand. Register source
-configuration through `conda_settings`, use `MatchSpec` for package inputs,
-and leave manifest and lock conversion with the existing environment
-specifier/exporter plugins and `Environment` model. The lookup document
-resolves an archive and does not become another environment format.
-`WorkspaceArchive` and the lockfile install plan own restoration and conda
-transactions. No new conda core publication hook is needed.
-
-Use conda sessions and the existing archive downloader for metadata, archives,
-and remote receipts. Preserve its bounded streaming, retry behavior, redirect
-credential handling, offline checks, proxy configuration, TLS verification,
-client certificates, and connection/read timeouts. Do not introduce a parallel
-HTTP stack or a separate insecure-mode flag.
-
-Keep credentials in existing authentication facilities. Conda's
-[authentication handlers](https://docs.conda.io/projects/conda/en/stable/dev-guide/plugins/auth_handlers.html)
-can be selected for matching URLs through `channel_settings`. That existing
-authentication mapping can apply to a publication host without turning it into
-a package channel. Host-specific handlers, request-header plugins, and client
-certificates keep their existing scope. Downloaded metadata and manifests
-cannot change trusted source configuration or relax verification.
-
-| Failure | Required response |
+| Failure | Response |
 | --- | --- |
-| No configured default | Show the one default-source setup command |
-| Unknown alias or invalid selected base URL | Identify the selected setting and stop |
-| Publication lookup returns 404 or 410 | Report that `owner/name` was not found at the selected source |
-| Lookup returns 401 or 403 | Report access failure without interpreting it as an unknown name |
-| No default in a valid document | Require an explicit revision or tag |
-| Unknown revision or tag | Identify the unavailable selector without choosing another |
-| Wrong name, schema, type, limits, or platforms | Report the invalid or incompatible publication before restoration |
-| Transport failure or missing archive/receipt | Report the failed retrieval and stop |
-| Descriptor or receipt verification failure | Reject the download and preserve extraction cleanup guarantees |
-| Occupied target | Refuse replacement, including an empty directory or symlink |
-| Installation or shell failure after restoration | Preserve the target and origin with #210's recovery commands |
+| No source configured | Show the setup command |
+| Invalid source URL | Name the setting or option and stop |
+| Malformed reference | Show the reference grammar |
+| Lookup returns 404 or 410 | Report that `owner/name` was not found at the source |
+| Lookup returns 401 or 403 | Report an access failure, distinct from an unknown name |
+| Invalid document | Report the malformed publication before any download |
+| No `default` in a valid document | Ask for an explicit revision |
+| Unknown revision | Name the revision |
+| `--receipt` with a published reference | Point to the archive URL form |
+| `--require-sha256` without a declared receipt | Report that the source declares none |
+| Transport failure, or a missing archive or receipt | Report the failed download and stop |
+| Size, digest, or receipt verification failure | Reject the download and clean up staging |
+| Occupied target | Refuse, including an empty directory or a symlink |
+| Installation or shell failure after restoration | Keep the target and print the recovery commands |
 
-Every error uses the same credential redaction and structured JSON error path
-as archive quickstart. Do not include response bodies or raw credentials in
-diagnostics. A failed lookup never retries another source or input type.
+Errors use the same credential redaction and JSON error structure as archive
+quickstart, and never include response bodies. A failed lookup is final. The
+client does not try another source or another reading of the input.
 
-Optional service-specific discovery may return an explicit supported archive
-URL and receipt, or a complete resolution result with the same validation and
-verification requirements. Such discovery must be deliberately selected.
-Generic named lookup does not discover, import, or require those adapters.
-An OCI or conda-store artifact must actually use the supported workspace
-archive format before it can enter this restoration path.
-
-Implementation in #212 must exercise the classification table, configuration
-precedence, defaults and tag movement, immutable digest checks, declared and
-explicit receipts together, absent-receipt behavior, source redaction, preview,
-occupied targets, and recovery. It must show that an install uses one resolved
-entry and that later local package updates make no publication requests.
-
-Publishing commands, publication upgrades, synchronization, merging local
-changes, remote manifest-only import, service search, and organization
-management remain outside this convention.
+Publishing commands, upgrades to a newer publication, synchronization,
+merging local changes, remote manifest-only import, search, and organization
+management are outside this convention.
