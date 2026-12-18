@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+## 0.15.0 — 2026-12-19
+
 ### Fixed
 
 - Resolve a task's relative `cwd` against the manifest's directory instead of
