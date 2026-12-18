@@ -591,18 +591,34 @@ def test_execute_run_cached_single_shows_marker(
     assert "cached" in output
 
 
-def test_execute_run_with_cwd_override(tmp_path, capsys, fake_shell):
-    """--cwd overrides the task's working directory."""
-    task_file = tmp_path / "conda.toml"
-    task_file.write_text('[tasks]\ngreet = "echo hello"\n')
-    subdir = tmp_path / "sub"
-    subdir.mkdir()
+@pytest.mark.parametrize(
+    ("task_cwd", "cli_cwd", "expected"),
+    [
+        (None, None, "project"),
+        ("sub", None, "project/sub"),
+        ("{tmp}/absolute", None, "absolute"),
+        ("sub", "{tmp}/override", "override"),
+    ],
+    ids=["task-file-directory", "relative-to-task-file", "absolute", "cli-override"],
+)
+def test_execute_run_working_directory(
+    tmp_path, monkeypatch, fake_shell, task_cwd, cli_cwd, expected
+):
+    """A task's relative cwd resolves against its task file, not the caller."""
+    project = tmp_path / "project"
+    project.mkdir()
+    monkeypatch.chdir(tmp_path)
+    tmp = tmp_path.as_posix()
+    cwd_entry = f", cwd = '{task_cwd.format(tmp=tmp)}'" if task_cwd else ""
+    task_file = project / "conda.toml"
+    task_file.write_text(f'[tasks]\ngreet = {{ cmd = "echo hello"{cwd_entry} }}\n')
+    cli_cwd = Path(cli_cwd.format(tmp=tmp)) if cli_cwd else None
 
-    result = execute_run(_run_args(task_file, cwd=subdir))
+    result = execute_run(_run_args(task_file, cwd=cli_cwd))
 
     assert result == 0
     assert len(fake_shell.calls) == 1
-    assert Path(fake_shell.calls[0][2]) == subdir
+    assert Path(fake_shell.calls[0][2]) == tmp_path / expected
 
 
 @pytest.mark.parametrize(
