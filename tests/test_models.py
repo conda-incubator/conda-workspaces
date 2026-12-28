@@ -718,6 +718,74 @@ def test_config_merged_pypi_deps_with_target():
 
 
 @pytest.mark.parametrize(
+    ("default_key", "feature_key"),
+    [
+        pytest.param("requests", "requests", id="same-spelling"),
+        pytest.param("requests", "Requests", id="different-case"),
+        pytest.param("my-pkg", "My_Pkg", id="different-punctuation"),
+    ],
+)
+def test_config_merged_pypi_deps_overrides_normalized_name(
+    default_key: str,
+    feature_key: str,
+) -> None:
+    default_feat = Feature(
+        name="default",
+        pypi_dependencies={
+            default_key: PyPIDependency(name=default_key, spec=">=2"),
+        },
+    )
+    dev_feat = Feature(
+        name="dev",
+        pypi_dependencies={
+            feature_key: PyPIDependency(name=feature_key, spec=">=3"),
+        },
+    )
+    config = WorkspaceConfig(
+        features={"default": default_feat, "dev": dev_feat},
+        environments={"dev": Environment(name="dev", features=["dev"])},
+    )
+    env = config.environments["dev"]
+
+    merged = config.merged_pypi_dependencies(env)
+
+    assert list(merged) == [feature_key]
+    assert merged[feature_key].spec == ">=3"
+
+
+def test_config_merged_pypi_deps_normalizes_target_and_environment_overrides() -> None:
+    default_feat = Feature(
+        name="default",
+        pypi_dependencies={"my-pkg": PyPIDependency(name="my-pkg", spec=">=1")},
+        target_pypi_dependencies={
+            "linux-64": {
+                "My_Pkg": PyPIDependency(name="My_Pkg", spec=">=2"),
+            },
+        },
+    )
+    environment = Environment(
+        name="default",
+        pypi_dependencies={"my_pkg": PyPIDependency(name="my_pkg", spec=">=3")},
+        target_pypi_dependencies={
+            "linux-64": {
+                "MY-PKG": PyPIDependency(name="MY-PKG", spec=">=4"),
+            },
+        },
+    )
+    config = WorkspaceConfig(
+        platforms=["linux-64"],
+        platform_subdirs={"linux-64": "linux-64"},
+        features={"default": default_feat},
+        environments={"default": environment},
+    )
+
+    merged = config.merged_pypi_dependencies(environment, platform="linux-64")
+
+    assert list(merged) == ["MY-PKG"]
+    assert merged["MY-PKG"].spec == ">=4"
+
+
+@pytest.mark.parametrize(
     ("platform", "expected"),
     [
         pytest.param("linux-64", {"cuda": "12.0", "glibc": "2.28"}, id="override"),

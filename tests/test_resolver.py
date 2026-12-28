@@ -638,6 +638,45 @@ test = { features = ["test"] }
     assert "requests" in test.pypi_dependencies
 
 
+@pytest.mark.parametrize(
+    ("feature_key", "expected_key"),
+    [
+        pytest.param("My_Pkg", "My_Pkg", id="mixed-case"),
+        pytest.param("my_pkg", "my_pkg", id="underscore"),
+    ],
+)
+def test_resolve_overrides_pypi_dependency_by_normalized_name(
+    tmp_path: Path,
+    feature_key: str,
+    expected_key: str,
+) -> None:
+    manifest = tmp_path / "pyproject.toml"
+    manifest.write_text(
+        f"""\
+[tool.conda.workspace]
+channels = ["conda-forge"]
+platforms = ["linux-64"]
+
+[project]
+name = "proj"
+dependencies = ["my-pkg>=1"]
+
+[tool.conda.feature.dev.pypi-dependencies]
+{feature_key} = ">=2"
+
+[tool.conda.environments]
+dev = {{ features = ["dev"] }}
+""",
+        encoding="utf-8",
+    )
+    config = PyprojectTomlParser().parse(manifest)
+
+    resolved = resolve_environment(config, "dev")
+
+    assert list(resolved.pypi_dependencies) == [expected_key]
+    assert resolved.pypi_dependencies[expected_key].spec == ">=2"
+
+
 @pytest.fixture
 def fake_pypi_translate(monkeypatch: pytest.MonkeyPatch):
     def install(names: dict[str, str] | None = None) -> None:

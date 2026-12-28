@@ -779,23 +779,53 @@ class WorkspaceConfig:
                 merged.update(environment.target_conda_dependencies[key])
         return merged
 
+    def _update_pypi_dependencies(
+        self,
+        merged: dict[str, PyPIDependency],
+        dependencies: Mapping[str, PyPIDependency],
+    ) -> None:
+        """Apply *dependencies* to *merged*, overriding by normalized package name."""
+        for key, dependency in dependencies.items():
+            normalized = normalize_package_name(key)
+            existing_key = next(
+                (
+                    existing
+                    for existing in merged
+                    if normalize_package_name(existing) == normalized
+                ),
+                None,
+            )
+            if existing_key is not None:
+                del merged[existing_key]
+            merged[key] = dependency
+
     def merged_pypi_dependencies(
         self,
         environment: Environment,
         platform: str | None = None,
     ) -> dict[str, PyPIDependency]:
-        """Merge PyPI dependencies across features for *environment*."""
+        """Merge PyPI dependencies across features for *environment*.
+
+        Later features, target overrides, and environment dependencies override
+        earlier ones, matching packages after PEP 503 name normalization.
+        """
         merged: dict[str, PyPIDependency] = {}
         platform_keys = self.target_platform_keys(platform)
         for feature in self.resolve_features(environment):
-            merged.update(feature.pypi_dependencies)
+            self._update_pypi_dependencies(merged, feature.pypi_dependencies)
             for key in platform_keys:
                 if key in feature.target_pypi_dependencies:
-                    merged.update(feature.target_pypi_dependencies[key])
-        merged.update(environment.pypi_dependencies)
+                    self._update_pypi_dependencies(
+                        merged,
+                        feature.target_pypi_dependencies[key],
+                    )
+        self._update_pypi_dependencies(merged, environment.pypi_dependencies)
         for key in platform_keys:
             if key in environment.target_pypi_dependencies:
-                merged.update(environment.target_pypi_dependencies[key])
+                self._update_pypi_dependencies(
+                    merged,
+                    environment.target_pypi_dependencies[key],
+                )
         return merged
 
     def merged_system_requirements(
