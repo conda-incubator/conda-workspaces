@@ -476,6 +476,23 @@ dev = [{ foo = "bar" }]
 channels = ["conda-forge"]
 platforms = ["linux-64"]
 
+[tool.conda.feature.dev.pypi-dependencies]
+pytest = "6.*"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+""",
+            "dependency group 'dev' cannot merge version specifiers"
+            " '6.*' and '>=8' for 'pytest'",
+            None,
+            id="legacy-feature-version-specifier",
+        ),
+        pytest.param(
+            """\
+[tool.conda.workspace]
+channels = ["conda-forge"]
+platforms = ["linux-64"]
+
 [dependency-groups]
 dev = ["pkg @ https://user:secret@example.com/pkg.whl"]
 """,

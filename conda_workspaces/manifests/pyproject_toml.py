@@ -18,7 +18,7 @@ from urllib.request import url2pathname
 
 import tomlkit
 from packaging.requirements import InvalidRequirement, Requirement
-from packaging.specifiers import SpecifierSet
+from packaging.specifiers import InvalidSpecifier, SpecifierSet
 
 from ..exceptions import (
     ManifestExistsError,
@@ -806,9 +806,19 @@ class PyprojectTomlParser(ManifestParser):
                 source_dependency, extras=extras, marker=marker
             )
             return
-        combined = self._specifier_set(existing.spec) & self._specifier_set(
-            dependency.spec
-        )
+        try:
+            combined = self._specifier_set(existing.spec) & self._specifier_set(
+                dependency.spec
+            )
+        except InvalidSpecifier:
+            existing_spec = redact_url_text(existing.spec)
+            dependency_spec = redact_url_text(dependency.spec)
+            raise WorkspaceParseError(
+                path,
+                f"{context} cannot merge version specifiers '{existing_spec}' and"
+                f" '{dependency_spec}' for '{existing.name}': expected PEP 440"
+                " specifiers.",
+            ) from None
         dependencies[existing_key] = PyPIDependency(
             name=existing.name,
             spec=str(combined),
