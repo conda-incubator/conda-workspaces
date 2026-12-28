@@ -733,11 +733,27 @@ class WorkspaceConfig:
             seen.add(Feature.DEFAULT_NAME)
 
         for fname in environment.features:
-            if fname not in self.features:
-                raise FeatureNotFoundError(fname, environment.name)
-            if fname not in seen:
-                result.append(self.features[fname])
-                seen.add(fname)
+            if fname in self.features:
+                feature_name = fname
+            else:
+                normalized = normalize_package_name(fname)
+                matches = [
+                    feature_name
+                    for feature_name in self.features
+                    if normalize_package_name(feature_name) == normalized
+                ]
+                if len(matches) > 1:
+                    raise WorkspaceParseError(
+                        self.manifest_path or "<workspace>",
+                        f"Feature '{fname}' matches multiple workspace features"
+                        " after name normalization.",
+                    )
+                if not matches:
+                    raise FeatureNotFoundError(fname, environment.name)
+                feature_name = matches[0]
+            if feature_name not in seen:
+                result.append(self.features[feature_name])
+                seen.add(feature_name)
 
         for feature in result:
             dependency = feature.marker_dependency()

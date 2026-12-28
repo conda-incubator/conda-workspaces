@@ -535,6 +535,9 @@ ruff = "*"
 
 [dependency-groups]
 dev-tools = ["coverage"]
+
+[tool.conda.environments]
+tools = { features = ["dev-tools"] }
 """
     path = tmp_path / "pyproject.toml"
     path.write_text(content, encoding="utf-8")
@@ -545,6 +548,10 @@ dev-tools = ["coverage"]
     assert "ruff" in feature.conda_dependencies
     assert "coverage" in feature.pypi_dependencies
     assert "dev-tools" not in config.features
+    assert [
+        resolved.name
+        for resolved in config.resolve_features(config.environments["tools"])
+    ] == ["default", "dev_tools"]
 
 
 @pytest.mark.parametrize(

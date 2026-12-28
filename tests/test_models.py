@@ -14,6 +14,7 @@ from conda_workspaces.exceptions import (
     FeatureNotFoundError,
     PlatformError,
     TaskNotFoundError,
+    WorkspaceParseError,
 )
 from conda_workspaces.models import (
     ArchiveConfig,
@@ -641,6 +642,40 @@ def test_config_resolve_features_unknown_feature():
     )
     with pytest.raises(FeatureNotFoundError):
         config.resolve_features(config.environments["broken"])
+
+
+def test_config_resolve_features_by_normalized_name():
+    config = WorkspaceConfig(
+        features={
+            "default": Feature(name="default"),
+            "dev_tools": Feature(name="dev_tools"),
+        },
+        environments={
+            "default": Environment(name="default"),
+            "tools": Environment(name="tools", features=["dev-tools"]),
+        },
+    )
+
+    features = config.resolve_features(config.environments["tools"])
+
+    assert [feature.name for feature in features] == ["default", "dev_tools"]
+
+
+def test_config_resolve_features_ambiguous_normalized_name():
+    config = WorkspaceConfig(
+        features={
+            "default": Feature(name="default"),
+            "dev-tools": Feature(name="dev-tools"),
+            "dev_tools": Feature(name="dev_tools"),
+        },
+        environments={
+            "default": Environment(name="default"),
+            "ambiguous": Environment(name="ambiguous", features=["dev.tools"]),
+        },
+    )
+
+    with pytest.raises(WorkspaceParseError, match="multiple workspace features"):
+        config.resolve_features(config.environments["ambiguous"])
 
 
 def test_config_merged_conda_deps_with_target():
