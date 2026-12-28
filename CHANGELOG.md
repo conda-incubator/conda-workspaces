@@ -12,8 +12,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
   `[project.optional-dependencies]`, and PEP 735 `[dependency-groups]`
   support. Requirements merge constraints and extras, expand `include-group`
   and `project-name[extra]` references, and treat relative or `file:`
-  references as local paths. A conda dependency matching a PyPI requirement
-  now keeps both the conda and PyPI constraints. (#243)
+  references as local paths. A PyPI requirement matching a conda dependency
+  merges its constraint and extras into the conda spec. (#243 via #245)
 
 ## 0.14.1 — 2026-12-19
 
