@@ -204,7 +204,7 @@ If the workspace table omits `name` or `version`, conda-workspaces uses
 the corresponding value from `[project]`. The workspace description is
 also read from `[project]`.
 
-`[project.dependencies]` merges into the `default` feature.
+`project.dependencies` merges into the `default` feature.
 `[project.optional-dependencies]` keys and PEP 735 `[dependency-groups]` keys
 become features of the same name. Repeated requirements combine their version
 specifiers and extras, `include-group` expands inline, and self-references such

@@ -15,10 +15,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar
 
 from conda.exceptions import CondaValueError
+from conda.models.version import InvalidVersionSpec, VersionSpec
+from packaging.specifiers import InvalidSpecifier, SpecifierSet
 
 from .exceptions import (
     CondaWorkspacesError,
     PlatformError,
+    SolveError,
 )
 from .models import (
     MatchSpec,
@@ -113,7 +116,6 @@ class ResolvedEnvironment:
             )
         except ImportError:
             return
-        from .exceptions import SolveError
 
         conda_keys_by_name = {
             spec.name: key
@@ -139,13 +141,39 @@ class ResolvedEnvironment:
             )
         self.pypi_dependencies = remaining
 
-    @staticmethod
+    def _conda_version_spec(self, spec: str) -> VersionSpec:
+        redacted = redact_url_text(spec)
+        try:
+            specifiers = SpecifierSet(spec)
+        except InvalidSpecifier:
+            conda_spec = spec
+        else:
+            parts: list[str] = []
+            for specifier in specifiers:
+                if specifier.operator == "===":
+                    raise SolveError(
+                        self.name,
+                        f"PyPI version constraint '{redacted}' uses unsupported"
+                        " arbitrary-equality operator '==='.",
+                    )
+                if specifier.operator == "==" and specifier.version.endswith(".*"):
+                    parts.append(specifier.version)
+                else:
+                    parts.append(f"{specifier.operator}{specifier.version}")
+            conda_spec = ",".join(parts)
+        try:
+            return VersionSpec(conda_spec)
+        except InvalidVersionSpec as exc:
+            raise SolveError(
+                self.name,
+                f"Invalid PyPI version constraint '{redacted}'.",
+            ) from exc
+
     def _merge_pypi_constraint(
+        self,
         spec: MatchSpec,
         dependency: PyPIDependency,
     ) -> MatchSpec:
-        from conda.models.version import VersionSpec
-
         fields = {
             name: raw
             for name in MatchSpec.FIELD_NAMES
@@ -153,7 +181,7 @@ class ResolvedEnvironment:
         }
         existing_version = spec.version
         if dependency.spec:
-            pypi_version = VersionSpec(dependency.spec)
+            pypi_version = self._conda_version_spec(dependency.spec)
             merged_version = (
                 pypi_version
                 if existing_version is None
@@ -397,7 +425,6 @@ class ResolvedEnvironment:
             _build_pypi_specs,
             _channel_priority_override,
         )
-        from .exceptions import SolveError
 
         if update_names is None:
             specs = list(self.conda_dependencies.values())

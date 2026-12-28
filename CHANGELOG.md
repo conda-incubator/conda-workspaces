@@ -8,7 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
-- Add `pyproject.toml` `[project.dependencies]`,
+- Add `pyproject.toml` `project.dependencies`,
   `[project.optional-dependencies]`, and PEP 735 `[dependency-groups]`
   support. Requirements merge constraints and extras, expand `include-group`
   and `project-name[extra]` references, and treat relative or `file:`

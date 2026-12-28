@@ -713,6 +713,88 @@ def test_apply_conda_overrides_merges_versions_and_extras(
 
 
 @pytest.mark.parametrize(
+    ("pypi_spec", "matching", "non_matching"),
+    [
+        pytest.param("==1.*", "1.5", "2.0", id="compatible-wildcard"),
+        pytest.param("!=1.*", "2.0", "1.5", id="excluded-wildcard"),
+    ],
+)
+def test_apply_conda_overrides_translates_pypi_specifiers(
+    fake_pypi_translate,
+    pypi_spec: str,
+    matching: str,
+    non_matching: str,
+) -> None:
+    fake_pypi_translate()
+    resolved = ResolvedEnvironment(
+        name="default",
+        conda_dependencies={"numpy": MatchSpec("numpy >=1")},
+        pypi_dependencies={
+            "numpy": PyPIDependency(name="numpy", spec=pypi_spec),
+        },
+    )
+
+    resolved.apply_conda_overrides()
+
+    assert resolved.pypi_dependencies == {}
+    version = resolved.conda_dependencies["numpy"].version
+    assert version is not None
+    assert version.match(matching)
+    assert not version.match(non_matching)
+
+
+def test_apply_conda_overrides_accepts_legacy_wildcard_pypi_spec(
+    fake_pypi_translate,
+) -> None:
+    fake_pypi_translate()
+    resolved = ResolvedEnvironment(
+        name="default",
+        conda_dependencies={"numpy": MatchSpec("numpy >=1")},
+        pypi_dependencies={
+            "numpy": PyPIDependency(name="numpy", spec="*"),
+        },
+    )
+
+    resolved.apply_conda_overrides()
+
+    assert resolved.pypi_dependencies == {}
+    version = resolved.conda_dependencies["numpy"].version
+    assert version is not None
+    assert version.match("2.0")
+
+
+@pytest.mark.parametrize(
+    ("pypi_spec", "expected"),
+    [
+        pytest.param("===1.0", "arbitrary-equality", id="arbitrary-equality"),
+        pytest.param(
+            ">=1; python_version < '3'",
+            "invalid pypi version constraint",
+            id="invalid-legacy-specifier",
+        ),
+    ],
+)
+def test_apply_conda_overrides_rejects_unsupported_pypi_specifiers(
+    fake_pypi_translate,
+    pypi_spec: str,
+    expected: str,
+) -> None:
+    fake_pypi_translate()
+    resolved = ResolvedEnvironment(
+        name="default",
+        conda_dependencies={"numpy": MatchSpec("numpy >=1")},
+        pypi_dependencies={
+            "numpy": PyPIDependency(name="numpy", spec=pypi_spec),
+        },
+    )
+
+    with pytest.raises(SolveError) as exc_info:
+        resolved.apply_conda_overrides()
+
+    assert expected in str(exc_info.value).lower()
+
+
+@pytest.mark.parametrize(
     "conda_name, pypi_name, mapping",
     [
         pytest.param(

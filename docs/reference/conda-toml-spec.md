@@ -537,9 +537,9 @@ The same tables are accepted under `[tool.conda.<name>]` inside a
 | `[environments.<name>.target.<platform>]` | `[tool.conda.environments.<name>.target.<platform>]` |
 | `[tasks]` | `[tool.conda.tasks]` |
 
-`pyproject.toml` also supports top-level Python project dependency tables:
+`pyproject.toml` also supports top-level Python project dependency metadata:
 
-- `[project.dependencies]` requirements merge into the `default` feature.
+- `project.dependencies` requirements merge into the `default` feature.
 - `[project.optional-dependencies]` keys become features of the same name.
 - PEP 735 `[dependency-groups]` keys become features of the same name, with
   `include-group` entries expanded inline. A `default` group merges into the

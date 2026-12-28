@@ -42,11 +42,11 @@ _URL_CANDIDATE_TERMINATORS = frozenset("'\"<>")
 
 
 def normalize_package_name(name: str) -> str:
-    """Normalize a package or dependency-group name for matching across ecosystems.
+    """Return the PEP 503 canonical form used for manifest name matching.
 
-    Conda and PyPI treat underscores, hyphens, dots, and case as equivalent
-    when comparing package names; PEP 503 canonicalization is the shared
-    form used here.
+    Matches dependency-group, feature, and PyPI package names across manifest
+    tables. Conda package-name matching in the resolver uses conda's own
+    package-name space after ``conda-pypi`` translation.
     """
     return canonicalize_name(name)
 

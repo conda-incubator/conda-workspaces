@@ -204,7 +204,7 @@ test = { features = ["test"] }
 dev = { features = ["dev"] }
 ```
 
-`[project.dependencies]` merges into the `default` feature.
+`project.dependencies` merges into the `default` feature.
 `[project.optional-dependencies]` and PEP 735 `[dependency-groups]` entries
 each become a feature of the same name, matched against existing features
 after PEP 503 name normalization. A `default` dependency group merges into the

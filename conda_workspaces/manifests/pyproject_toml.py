@@ -238,7 +238,7 @@ class PyprojectTomlParser(ManifestParser):
             self._merge_group_dependency(
                 default_feature.pypi_dependencies,
                 dependency,
-                "[project.dependencies]",
+                "project.dependencies",
                 path,
             )
 
@@ -289,22 +289,22 @@ class PyprojectTomlParser(ManifestParser):
             return {}
         if not isinstance(raw, list):
             raise WorkspaceParseError(
-                path, "[project.dependencies] must be a list of requirements."
+                path, "project.dependencies must be a list of requirements."
             )
         dependencies: dict[str, PyPIDependency] = {}
         for item in raw:
             if not isinstance(item, str):
                 raise WorkspaceParseError(
                     path,
-                    "[project.dependencies] entries must be requirement strings.",
+                    "project.dependencies entries must be requirement strings.",
                 )
             dependency = self._parse_pep508_requirement(
-                item, "[project.dependencies]", path
+                item, "project.dependencies", path
             )
             self._merge_group_dependency(
                 dependencies,
                 dependency,
-                "[project.dependencies]",
+                "project.dependencies",
                 path,
             )
         return dependencies
@@ -737,12 +737,14 @@ class PyprojectTomlParser(ManifestParser):
         if dependency.git is not None:
             return (
                 "git",
-                dependency.git,
+                dependency.git.removeprefix("git+"),
                 dependency.branch,
                 dependency.tag,
                 dependency.rev,
             )
         if dependency.url is not None:
+            if dependency.url.startswith("git+"):
+                return ("git", dependency.url.removeprefix("git+"), None, None, None)
             return ("url", dependency.url)
         return None
 
@@ -760,10 +762,14 @@ class PyprojectTomlParser(ManifestParser):
         path: Path,
     ) -> None:
         normalized = normalize_package_name(dependency.name)
-        existing = dependencies.get(normalized)
-        if existing is None:
+        existing_key = next(
+            (key for key in dependencies if normalize_package_name(key) == normalized),
+            None,
+        )
+        if existing_key is None:
             dependencies[normalized] = dependency
             return
+        existing = dependencies[existing_key]
         extras = tuple(sorted({*existing.extras, *dependency.extras}))
         existing_source = self._direct_source(existing)
         dependency_source = self._direct_source(dependency)
@@ -787,12 +793,25 @@ class PyprojectTomlParser(ManifestParser):
                         f"{context} repeats '{existing.name}' with a direct source"
                         " and version constraints.",
                     )
-            dependencies[normalized] = replace(source_dependency, extras=extras)
+            direct_source = existing_source or dependency_source
+            if direct_source is not None and direct_source[0] == "git":
+                if source_dependency.git is not None:
+                    source_dependency = replace(
+                        source_dependency,
+                        git=source_dependency.git.removeprefix("git+"),
+                    )
+                elif source_dependency.url is not None:
+                    source_dependency = replace(
+                        source_dependency,
+                        git=source_dependency.url.removeprefix("git+"),
+                        url=None,
+                    )
+            dependencies[existing_key] = replace(source_dependency, extras=extras)
             return
         combined = self._specifier_set(existing.spec) & self._specifier_set(
             dependency.spec
         )
-        dependencies[normalized] = PyPIDependency(
+        dependencies[existing_key] = PyPIDependency(
             name=existing.name,
             spec=str(combined),
             extras=extras,

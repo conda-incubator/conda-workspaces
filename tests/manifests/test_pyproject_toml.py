@@ -560,6 +560,99 @@ dev-tools = ["coverage"]
     assert "dev-tools" not in config.features
 
 
+@pytest.mark.parametrize(
+    "source",
+    [
+        pytest.param("project", id="project-dependencies"),
+        pytest.param("optional", id="optional-dependencies"),
+        pytest.param("dependency-group", id="dependency-groups"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("existing_key", "requirement_name"),
+    [
+        pytest.param("Requests", "requests", id="mixed-case"),
+        pytest.param("PyYAML", "pyyaml", id="capitalized"),
+        pytest.param("My-Pkg", "my_pkg", id="hyphen-underscore"),
+    ],
+)
+def test_parse_merges_pypi_dependency_by_normalized_name(
+    parser, tmp_path, source, existing_key, requirement_name
+):
+    if source == "project":
+        dependency_declaration = (
+            f'[project]\nname = "proj"\ndependencies = ["{requirement_name}<2"]'
+        )
+        feature_name = "default"
+        feature_table = "tool.conda.pypi-dependencies"
+    elif source == "optional":
+        dependency_declaration = (
+            f'[project]\nname = "proj"\n\n'
+            f'[project.optional-dependencies]\ndev = ["{requirement_name}<2"]'
+        )
+        feature_name = "dev"
+        feature_table = "tool.conda.feature.dev.pypi-dependencies"
+    else:
+        dependency_declaration = f'[dependency-groups]\ndev = ["{requirement_name}<2"]'
+        feature_name = "dev"
+        feature_table = "tool.conda.feature.dev.pypi-dependencies"
+    content = f"""\
+{dependency_declaration}
+
+[tool.conda.workspace]
+channels = ["conda-forge"]
+platforms = ["linux-64"]
+
+[{feature_table}]
+{existing_key} = ">=1"
+"""
+    path = tmp_path / "pyproject.toml"
+    path.write_text(content, encoding="utf-8")
+
+    feature = parser.parse(path).features[feature_name]
+
+    dependencies = feature.pypi_dependencies
+    assert list(dependencies) == [existing_key]
+    assert {
+        str(specifier) for specifier in SpecifierSet(dependencies[existing_key].spec)
+    } == {">=1", "<2"}
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        pytest.param("project", id="project-dependencies"),
+        pytest.param("dependency-group", id="dependency-groups"),
+    ],
+)
+def test_parse_merges_direct_source_after_normalized_name(parser, tmp_path, source):
+    if source == "project":
+        dependency_declaration = (
+            '[project]\nname = "proj"\ndependencies = ["my_pkg>=1"]'
+        )
+        feature_table = "tool.conda.pypi-dependencies"
+    else:
+        dependency_declaration = '[dependency-groups]\ndev = ["my_pkg>=1"]'
+        feature_table = "tool.conda.feature.dev.pypi-dependencies"
+    content = f"""\
+{dependency_declaration}
+
+[tool.conda.workspace]
+channels = ["conda-forge"]
+platforms = ["linux-64"]
+
+[{feature_table}]
+My-Pkg = {{ path = "./a" }}
+"""
+    path = tmp_path / "pyproject.toml"
+    path.write_text(content, encoding="utf-8")
+
+    with pytest.raises(WorkspaceParseError) as exc_info:
+        parser.parse(path)
+
+    assert "direct source and version constraints" in str(exc_info.value)
+
+
 def test_parse_dependency_groups_memoizes_include_expansion(
     parser, tmp_path, monkeypatch
 ):
@@ -1083,4 +1176,38 @@ dev = ["pkg[grouped] @ ./a", "pkg @ ./a"]
 
     dependency = parser.parse(path).features["dev"].pypi_dependencies["pkg"]
     assert dependency.path == "./a"
+    assert dependency.extras == ("existing", "grouped")
+
+
+@pytest.mark.parametrize(
+    "feature_value",
+    [
+        pytest.param(
+            '{ git = "https://example.com/a.git", extras = ["existing"] }',
+            id="plain-git-url",
+        ),
+        pytest.param(
+            '{ git = "git+https://example.com/a.git", extras = ["existing"] }',
+            id="git-prefixed-url",
+        ),
+    ],
+)
+def test_parse_merges_equivalent_git_sources(parser, tmp_path, feature_value):
+    content = f"""\
+[tool.conda.workspace]
+channels = ["conda-forge"]
+platforms = ["linux-64"]
+
+[tool.conda.feature.dev.pypi-dependencies]
+pkg = {feature_value}
+
+[dependency-groups]
+dev = ["pkg[grouped] @ git+https://example.com/a.git"]
+"""
+    path = tmp_path / "pyproject.toml"
+    path.write_text(content, encoding="utf-8")
+
+    dependency = parser.parse(path).features["dev"].pypi_dependencies["pkg"]
+    assert dependency.git == "https://example.com/a.git"
+    assert dependency.url is None
     assert dependency.extras == ("existing", "grouped")
