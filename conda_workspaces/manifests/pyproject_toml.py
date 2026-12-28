@@ -39,6 +39,7 @@ from .toml import (
     parse_archive_config,
     parse_channels,
     parse_features_and_envs,
+    parse_pypi_dependencies,
 )
 
 if TYPE_CHECKING:
@@ -167,6 +168,57 @@ class PyprojectTomlParser(ManifestParser):
             return exported
 
         doc = self.parse_toml_text(existing)
+        project = doc.get("project", {})
+        raw_dependencies = (
+            project.get("dependencies") if isinstance(project, Mapping) else None
+        )
+        if isinstance(raw_dependencies, list):
+            project_dependencies: set[PyPIDependency] = set()
+            for raw in raw_dependencies:
+                if not isinstance(raw, str):
+                    continue
+                try:
+                    requirement = Requirement(raw)
+                except InvalidRequirement:
+                    continue
+                project_dependencies.add(
+                    PyPIDependency(
+                        name=normalize_package_name(requirement.name),
+                        spec=str(requirement.specifier) or "*",
+                        extras=tuple(requirement.extras),
+                        url=requirement.url,
+                        marker=(
+                            str(requirement.marker)
+                            if requirement.marker is not None
+                            else None
+                        ),
+                    )
+                )
+            containers: list[Any] = [exported_conda]
+            target = exported_conda.get("target")
+            if isinstance(target, Mapping):
+                containers.extend(
+                    entry for entry in target.values() if isinstance(entry, Mapping)
+                )
+            for container in containers:
+                table = container.get("pypi-dependencies")
+                if not isinstance(table, dict):
+                    continue
+                for name in list(table):
+                    normalized = normalize_package_name(str(name))
+                    dependency = parse_pypi_dependencies({normalized: table[name]})[
+                        normalized
+                    ]
+                    if dependency in project_dependencies:
+                        del table[name]
+                if not table:
+                    del container["pypi-dependencies"]
+            if isinstance(target, Mapping):
+                for platform, entry in list(target.items()):
+                    if isinstance(entry, Mapping) and not entry:
+                        del target[platform]
+                if not target:
+                    del exported_conda["target"]
         tool = doc.setdefault("tool", tomlkit.table())
         if "conda" in tool:
             del tool["conda"]

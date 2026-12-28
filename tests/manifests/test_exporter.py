@@ -509,6 +509,36 @@ def test_pyproject_merge_export_preserves_existing_tables(
     assert data["tool"]["conda"]["workspace"]["platforms"] == ["linux-64"]
 
 
+def test_pyproject_merge_export_omits_project_dependency_duplicates(
+    parsers: dict[str, ManifestParser],
+    tmp_path: Path,
+) -> None:
+    existing = """\
+[project]
+name = "pkg"
+dependencies = ["requests>=2", "numpy>=1"]
+
+[tool.conda]
+workspace = {name = "stale", channels = ["conda-forge"], platforms = ["linux-64"]}
+"""
+    parser = parsers["pyproject-toml"]
+    path = tmp_path / "pyproject.toml"
+    path.write_text(existing, encoding="utf-8")
+    env = make_env(
+        "linux-64",
+        pypi_specs=("requests>=2", "numpy>=2", "httpx>=0.27"),
+    )
+
+    merged = parser.merge_export(path, parser.export([env]))
+    data = tomlkit.loads(merged).unwrap()
+
+    assert data["project"]["dependencies"] == ["requests>=2", "numpy>=1"]
+    assert data["tool"]["conda"]["pypi-dependencies"] == {
+        "numpy": {"version": ">=2"},
+        "httpx": {"version": ">=0.27"},
+    }
+
+
 def test_export_handles_wildcard_pypi_spec(
     parsers: dict[str, ManifestParser],
 ) -> None:
