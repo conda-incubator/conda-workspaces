@@ -784,11 +784,7 @@ class WorkspaceConfig:
         environment: Environment,
         platform: str | None = None,
     ) -> dict[str, PyPIDependency]:
-        """Merge PyPI dependencies across features for *environment*.
-
-        PyPI dependencies whose names match an explicit conda dependency
-        are omitted so conda dependencies take precedence.
-        """
+        """Merge PyPI dependencies across features for *environment*."""
         merged: dict[str, PyPIDependency] = {}
         platform_keys = self.target_platform_keys(platform)
         for feature in self.resolve_features(environment):
@@ -800,17 +796,7 @@ class WorkspaceConfig:
         for key in platform_keys:
             if key in environment.target_pypi_dependencies:
                 merged.update(environment.target_pypi_dependencies[key])
-        if not merged:
-            return {}
-        conda_names = {
-            normalize_package_name(name)
-            for name in self.merged_conda_dependencies(environment, platform)
-        }
-        return {
-            name: dependency
-            for name, dependency in merged.items()
-            if normalize_package_name(dependency.name) not in conda_names
-        }
+        return merged
 
     def merged_system_requirements(
         self,

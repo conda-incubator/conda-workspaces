@@ -537,10 +537,23 @@ The same tables are accepted under `[tool.conda.<name>]` inside a
 | `[environments.<name>.target.<platform>]` | `[tool.conda.environments.<name>.target.<platform>]` |
 | `[tasks]` | `[tool.conda.tasks]` |
 
-`pyproject.toml` may also contain a top-level PEP 735 `[dependency-groups]`
-table, outside the embedded tables above. Each group key becomes a
-workspace feature of the same name, with the group's requirements added as
-PyPI dependencies.
+`pyproject.toml` also supports top-level Python project dependency tables:
+
+- `[project.dependencies]` requirements merge into the `default` feature.
+- `[project.optional-dependencies]` keys become features of the same name.
+- PEP 735 `[dependency-groups]` keys become features of the same name, with
+  `include-group` entries expanded inline. A `default` group merges into the
+  default feature.
+
+Repeated requirements for a PyPI package intersect their version specifiers
+and union their extras. Relative and `file:` references become local path
+dependencies; git and remote URL references stay URL dependencies.
+Self-references of the form `project-name[extra]` in optional dependency
+groups and dependency groups expand the named `[project.optional-dependencies]`
+extras. Missing extras, cycles, markers, credential-bearing URLs, and
+conflicting direct sources are parse errors. When a PyPI requirement matches
+an explicit conda dependency through the `conda-pypi` name mapping, its
+constraint and extras merge into the conda dependency.
 
 When both `conda.toml` and `pyproject.toml` exist in the same
 directory, `conda.toml` wins.  When a `pyproject.toml` contains both

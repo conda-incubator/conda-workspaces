@@ -14,6 +14,7 @@ from conda_workspaces.exceptions import (
     CondaWorkspacesError,
     EnvironmentNotFoundError,
     PlatformError,
+    SolveError,
 )
 from conda_workspaces.manifests.pyproject_toml import PyprojectTomlParser
 from conda_workspaces.models import (
@@ -544,10 +545,10 @@ def test_resolve_platform_error_recognizes_excluded_custom_name(
     ("feature_conda", "target_conda", "platform", "conda_name", "overridden"),
     [
         pytest.param(
-            {"my_pkg": MatchSpec("my_pkg >=1")},
+            {"my-pkg": MatchSpec("my-pkg >=1")},
             {},
             "linux-64",
-            "my_pkg",
+            "my-pkg",
             True,
             id="same-feature-name-normalization",
         ),
@@ -598,6 +599,7 @@ def test_conda_dependency_overrides_matching_pypi_dependency(
     assert "requests" in resolved.pypi_dependencies
     if overridden:
         assert "My-Pkg" not in resolved.pypi_dependencies
+        assert resolved.conda_dependencies[conda_name].version is not None
     else:
         assert "My-Pkg" in resolved.pypi_dependencies
     assert "My-Pkg" in default_feature.pypi_dependencies
@@ -628,23 +630,41 @@ test = { features = ["test"] }
     assert "my-pkg" not in default.pypi_dependencies
     test = resolve_environment(config, "test")
     assert "My-Pkg" in test.conda_dependencies
+    assert set(str(test.conda_dependencies["My-Pkg"].version).split(",")) == {
+        ">=1",
+        ">=2",
+    }
     assert "my-pkg" not in test.pypi_dependencies
     assert "requests" in test.pypi_dependencies
 
 
+@pytest.fixture
+def fake_pypi_translate(monkeypatch: pytest.MonkeyPatch):
+    def install(names: dict[str, str] | None = None) -> None:
+        conda_pypi = types.ModuleType("conda_pypi")
+        translate = types.ModuleType("conda_pypi.translate")
+        mapping = names or {}
+
+        def pypi_to_conda_name(name: str) -> str:
+            canonical = name.lower().replace("_", "-")
+            return mapping.get(canonical, canonical)
+
+        translate.pypi_to_conda_name = pypi_to_conda_name
+        monkeypatch.setitem(sys.modules, "conda_pypi", conda_pypi)
+        monkeypatch.setitem(sys.modules, "conda_pypi.translate", translate)
+
+    return install
+
+
 def test_resolve_environment_filters_conda_pypi_aliases(
-    monkeypatch: pytest.MonkeyPatch,
+    fake_pypi_translate,
 ) -> None:
-    conda_pypi = types.ModuleType("conda_pypi")
-    translate = types.ModuleType("conda_pypi.translate")
-    translate.pypi_to_conda_name = lambda name: "pytorch" if name == "torch" else name
-    monkeypatch.setitem(sys.modules, "conda_pypi", conda_pypi)
-    monkeypatch.setitem(sys.modules, "conda_pypi.translate", translate)
+    fake_pypi_translate({"torch": "pytorch"})
     default_feature = Feature(
         name="default",
         conda_dependencies={"pytorch": MatchSpec("pytorch >=2")},
         pypi_dependencies={
-            "torch": PyPIDependency(name="torch", spec=">=2"),
+            "torch": PyPIDependency(name="torch", spec=">=2", extras=("cpu",)),
             "requests": PyPIDependency(name="requests", spec=">=2"),
         },
     )
@@ -657,5 +677,141 @@ def test_resolve_environment_filters_conda_pypi_aliases(
 
     resolved = resolve_environment(config, "default")
 
-    assert "pytorch" in resolved.conda_dependencies
+    spec = resolved.conda_dependencies["pytorch"]
+    assert spec.version is not None
+    assert str(spec.version) == ">=2"
+    assert spec.get_raw_value("extras") == ("cpu",)
     assert set(resolved.pypi_dependencies) == {"requests"}
+
+
+def test_apply_conda_overrides_merges_versions_and_extras(
+    fake_pypi_translate,
+) -> None:
+    fake_pypi_translate()
+    resolved = ResolvedEnvironment(
+        name="default",
+        conda_dependencies={
+            "numpy": MatchSpec(
+                "numpy >=1,<3",
+                channel="conda-forge",
+                build="py312_0",
+            )
+        },
+        pypi_dependencies={
+            "numpy": PyPIDependency(name="numpy", spec=">=2", extras=("extra",)),
+        },
+    )
+
+    resolved.apply_conda_overrides()
+
+    assert resolved.pypi_dependencies == {}
+    spec = resolved.conda_dependencies["numpy"]
+    assert set(str(spec.version).split(",")) == {">=1", "<3", ">=2"}
+    assert spec.get_raw_value("extras") == ("extra",)
+    assert spec.get_raw_value("build") == "py312_0"
+    assert spec.get_raw_value("channel").canonical_name == "conda-forge"
+
+
+@pytest.mark.parametrize(
+    "conda_name, pypi_name, mapping",
+    [
+        pytest.param(
+            "generic",
+            "generic-pypi",
+            {"generic-pypi": "python-generic"},
+            id="translated-alias-does-not-match-other-conda-name",
+        ),
+        pytest.param(
+            "my.pkg",
+            "my-pkg",
+            {},
+            id="dots-preserved-in-conda-name-space",
+        ),
+    ],
+)
+def test_apply_conda_overrides_requires_exact_conda_name(
+    fake_pypi_translate,
+    conda_name: str,
+    pypi_name: str,
+    mapping: dict[str, str],
+) -> None:
+    fake_pypi_translate(mapping)
+    conda_spec = MatchSpec(f"{conda_name} >=1")
+    pypi_dependency = PyPIDependency(name=pypi_name, spec=">=2")
+    resolved = ResolvedEnvironment(
+        name="default",
+        conda_dependencies={conda_name: conda_spec},
+        pypi_dependencies={pypi_name: pypi_dependency},
+    )
+
+    resolved.apply_conda_overrides()
+
+    assert resolved.conda_dependencies[conda_name] == conda_spec
+    assert resolved.pypi_dependencies[pypi_name] == pypi_dependency
+
+
+@pytest.mark.parametrize(
+    "dependency, secret",
+    [
+        pytest.param(
+            PyPIDependency(name="pkg", path="./pkg"),
+            None,
+            id="path",
+        ),
+        pytest.param(
+            PyPIDependency(
+                name="pkg",
+                git="https://user:secret@example.com/repo.git",
+            ),
+            "secret",
+            id="git",
+        ),
+        pytest.param(
+            PyPIDependency(
+                name="pkg",
+                url="https://user:secret@example.com/pkg.whl",
+            ),
+            "secret",
+            id="url",
+        ),
+    ],
+)
+def test_apply_conda_overrides_rejects_shadowed_direct_sources(
+    fake_pypi_translate,
+    dependency: PyPIDependency,
+    secret: str | None,
+) -> None:
+    fake_pypi_translate()
+    resolved = ResolvedEnvironment(
+        name="default",
+        conda_dependencies={"pkg": MatchSpec("pkg >=1")},
+        pypi_dependencies={"pkg": dependency},
+    )
+
+    with pytest.raises(SolveError) as exc_info:
+        resolved.apply_conda_overrides()
+
+    message = str(exc_info.value)
+    assert "direct source" in message
+    assert "pkg" in message
+    if secret is not None:
+        assert secret not in message
+
+
+def test_apply_conda_overrides_without_conda_pypi(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setitem(sys.modules, "conda_pypi", None)
+    monkeypatch.setitem(sys.modules, "conda_pypi.translate", None)
+    conda_spec = MatchSpec("numpy >=1")
+    pypi_dependency = PyPIDependency(name="numpy", spec=">=2")
+    resolved = ResolvedEnvironment(
+        name="default",
+        conda_dependencies={"numpy": conda_spec},
+        pypi_dependencies={"numpy": pypi_dependency},
+    )
+
+    resolved.apply_conda_overrides()
+
+    assert resolved.conda_dependencies == {"numpy": conda_spec}
+    assert resolved.pypi_dependencies == {"numpy": pypi_dependency}

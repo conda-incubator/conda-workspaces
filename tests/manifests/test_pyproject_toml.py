@@ -355,7 +355,10 @@ dev = ["pytest>=8", "coverage"]
 
     dev = config.features["dev"]
     assert "ruff" in dev.conda_dependencies
-    assert dev.pypi_dependencies["pytest"].spec == ">=9"
+    assert {
+        str(specifier)
+        for specifier in SpecifierSet(dev.pypi_dependencies["pytest"].spec)
+    } == {">=8", ">=9"}
     assert "coverage" in dev.pypi_dependencies
 
 
@@ -388,19 +391,6 @@ platforms = ["linux-64"]
             "invalid group name",
             None,
             id="invalid-group-name",
-        ),
-        pytest.param(
-            """\
-[tool.conda.workspace]
-channels = ["conda-forge"]
-platforms = ["linux-64"]
-
-[dependency-groups]
-default = ["pytest"]
-""",
-            "reserved",
-            None,
-            id="reserved-default-group",
         ),
         pytest.param(
             """\
@@ -599,3 +589,498 @@ top = [{ include-group = "middle" }, { include-group = "middle" }]
     assert calls == ["foo>=1"]
     for name in ("leaf", "middle", "top"):
         assert config.features[name].pypi_dependencies["foo"].spec == ">=1"
+
+
+def test_parse_project_dependencies_into_default_feature(parser, tmp_path):
+    content = """\
+[project]
+name = "proj"
+dependencies = ["requests>=2", "coverage[toml]", "requests<3"]
+
+[tool.conda.workspace]
+channels = ["conda-forge"]
+platforms = ["linux-64"]
+"""
+    path = tmp_path / "pyproject.toml"
+    path.write_text(content, encoding="utf-8")
+
+    config = parser.parse(path)
+
+    dependencies = config.features["default"].pypi_dependencies
+    assert {
+        str(specifier) for specifier in SpecifierSet(dependencies["requests"].spec)
+    } == {">=2", "<3"}
+    assert dependencies["coverage"].extras == ("toml",)
+
+
+def test_parse_optional_dependencies_into_features(parser, tmp_path):
+    content = """\
+[project]
+name = "proj"
+
+[project.optional-dependencies]
+test = ["pytest>=8", "coverage[toml]"]
+all = ["requests[socks]", "proj[test]", "requests[security]"]
+
+[tool.conda.workspace]
+channels = ["conda-forge"]
+platforms = ["linux-64"]
+"""
+    path = tmp_path / "pyproject.toml"
+    path.write_text(content, encoding="utf-8")
+
+    config = parser.parse(path)
+
+    test = config.features["test"].pypi_dependencies
+    assert test["pytest"].spec == ">=8"
+    assert test["coverage"].extras == ("toml",)
+    all_deps = config.features["all"].pypi_dependencies
+    assert set(all_deps) == {"pytest", "coverage", "requests"}
+    assert all_deps["requests"].extras == ("security", "socks")
+    assert config.environments["default"].features == []
+
+
+def test_parse_optional_dependencies_merges_existing_feature(parser, tmp_path):
+    content = """\
+[project]
+name = "proj"
+
+[project.optional-dependencies]
+dev-tools = ["pytest>=8"]
+
+[tool.conda.feature.dev_tools.pypi-dependencies]
+pytest = ">=9"
+coverage = ">=7"
+
+[tool.conda.workspace]
+channels = ["conda-forge"]
+platforms = ["linux-64"]
+"""
+    path = tmp_path / "pyproject.toml"
+    path.write_text(content, encoding="utf-8")
+
+    config = parser.parse(path)
+
+    feature = config.features["dev_tools"]
+    assert {
+        str(specifier)
+        for specifier in SpecifierSet(feature.pypi_dependencies["pytest"].spec)
+    } == {">=8", ">=9"}
+    assert feature.pypi_dependencies["coverage"].spec == ">=7"
+    assert "dev-tools" not in config.features
+
+
+def test_parse_self_reference_in_dependency_group(parser, tmp_path):
+    content = """\
+[project]
+name = "My-Proj"
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+docs = ["sphinx"]
+
+[dependency-groups]
+dev = ["my_proj[test,docs]", "ruff"]
+
+[tool.conda.workspace]
+channels = ["conda-forge"]
+platforms = ["linux-64"]
+"""
+    path = tmp_path / "pyproject.toml"
+    path.write_text(content, encoding="utf-8")
+
+    config = parser.parse(path)
+
+    assert set(config.features["dev"].pypi_dependencies) == {
+        "pytest",
+        "sphinx",
+        "ruff",
+    }
+
+
+def test_parse_default_dependency_group_merges_default_feature(parser, tmp_path):
+    content = """\
+[project]
+dependencies = ["coverage>=7"]
+
+[tool.conda.workspace]
+channels = ["conda-forge"]
+platforms = ["linux-64"]
+
+[tool.conda.pypi-dependencies]
+pytest = ">=8"
+
+[dependency-groups]
+default = ["pytest>=9"]
+"""
+    path = tmp_path / "pyproject.toml"
+    path.write_text(content, encoding="utf-8")
+
+    config = parser.parse(path)
+
+    default = config.features["default"]
+    assert {
+        str(specifier)
+        for specifier in SpecifierSet(default.pypi_dependencies["pytest"].spec)
+    } == {">=8", ">=9"}
+    assert default.pypi_dependencies["coverage"].spec == ">=7"
+
+
+@pytest.mark.parametrize(
+    "requirement, expected_path, expected_url",
+    [
+        ("local-rel @ ./local", "./local", None),
+        ("local-file @ file:///tmp/local-file", "/tmp/local-file", None),
+        ("remote @ https://example.com/pkg.whl", None, "https://example.com/pkg.whl"),
+        (
+            "vcs @ git+https://example.com/repo.git",
+            None,
+            "git+https://example.com/repo.git",
+        ),
+    ],
+    ids=["relative-path", "file-url", "remote-url", "git-url"],
+)
+def test_parse_direct_reference_sources(
+    parser, tmp_path, requirement, expected_path, expected_url
+):
+    content = f"""\
+[project]
+name = "proj"
+dependencies = ["{requirement}"]
+
+[tool.conda.workspace]
+channels = ["conda-forge"]
+platforms = ["linux-64"]
+"""
+    path = tmp_path / "pyproject.toml"
+    path.write_text(content, encoding="utf-8")
+
+    dependency = next(
+        iter(parser.parse(path).features["default"].pypi_dependencies.values())
+    )
+    assert dependency.path == expected_path
+    assert dependency.url == expected_url
+
+
+def test_parse_dependency_group_self_reference_resolves_optional_extras(
+    parser, tmp_path
+):
+    content = """\
+[project]
+name = "proj"
+
+[project.optional-dependencies]
+np = ["numpy"]
+all = ["proj[np]", "requests[security]"]
+
+[dependency-groups]
+dev = ["proj[np]", "pytest"]
+
+[tool.conda.workspace]
+channels = ["conda-forge"]
+platforms = ["linux-64"]
+"""
+    path = tmp_path / "pyproject.toml"
+    path.write_text(content, encoding="utf-8")
+
+    config = parser.parse(path)
+
+    assert set(config.features["all"].pypi_dependencies) == {"numpy", "requests"}
+    assert set(config.features["dev"].pypi_dependencies) == {"numpy", "pytest"}
+
+
+@pytest.mark.parametrize(
+    "content, expected",
+    [
+        pytest.param(
+            """\
+[project]
+name = "proj"
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[dependency-groups]
+dev = ["proj[missing]"]
+""",
+            "missing extra 'missing'",
+            id="missing-extra",
+        ),
+        pytest.param(
+            """\
+[project]
+name = "proj"
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[dependency-groups]
+dev = ["proj"]
+""",
+            "at least one extra",
+            id="self-reference-without-extras",
+        ),
+        pytest.param(
+            """\
+[project]
+name = "proj"
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[dependency-groups]
+dev = ["proj[test]>=1"]
+""",
+            "version constraints or direct urls",
+            id="self-reference-with-version-spec",
+        ),
+        pytest.param(
+            """\
+[project]
+name = "proj"
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[dependency-groups]
+dev = ["proj[test] @ https://example.com/proj.whl"]
+""",
+            "version constraints or direct urls",
+            id="self-reference-with-direct-url",
+        ),
+        pytest.param(
+            """\
+[project]
+name = "proj"
+
+[project.optional-dependencies]
+a = ["proj[b]"]
+b = ["proj[a]"]
+""",
+            "cycle",
+            id="optional-group-cycle",
+        ),
+        pytest.param(
+            """\
+[project]
+name = "proj"
+
+[project.optional-dependencies]
+a = ["proj[a]"]
+""",
+            "cycle",
+            id="optional-group-self-cycle",
+        ),
+    ],
+)
+def test_parse_self_reference_errors(parser, tmp_path, content, expected):
+    content += """\
+
+[tool.conda.workspace]
+channels = ["conda-forge"]
+platforms = ["linux-64"]
+"""
+    path = tmp_path / "pyproject.toml"
+    path.write_text(content, encoding="utf-8")
+
+    with pytest.raises(WorkspaceParseError) as exc_info:
+        parser.parse(path)
+
+    assert expected in str(exc_info.value).lower()
+
+
+@pytest.mark.parametrize(
+    "content, expected, secret",
+    [
+        pytest.param(
+            """\
+[project]
+dependencies = "pytest"
+""",
+            "list of requirements",
+            None,
+            id="non-list-project-dependencies",
+        ),
+        pytest.param(
+            """\
+[project]
+dependencies = ["pytest; python_version >= '3.11'"]
+""",
+            "marker",
+            None,
+            id="project-marker",
+        ),
+        pytest.param(
+            """\
+[project]
+dependencies = ["pkg @ https://user:secret@example.com/pkg.whl"]
+""",
+            "credential",
+            "secret",
+            id="project-credential-url",
+        ),
+        pytest.param(
+            """\
+[project.optional-dependencies]
+dev = "pytest"
+""",
+            "list of requirements",
+            None,
+            id="non-list-optional-group",
+        ),
+        pytest.param(
+            """\
+[project.optional-dependencies]
+"-bad" = ["pytest"]
+""",
+            "invalid group name",
+            None,
+            id="invalid-optional-group-name",
+        ),
+        pytest.param(
+            """\
+[project.optional-dependencies]
+dev-tools = ["pytest"]
+dev_tools = ["coverage"]
+""",
+            "dev_tools",
+            None,
+            id="duplicate-normalized-optional-groups",
+        ),
+        pytest.param(
+            """\
+[project.optional-dependencies]
+dev = ["pytest; python_version >= '3.11'"]
+""",
+            "marker",
+            None,
+            id="optional-marker",
+        ),
+        pytest.param(
+            """\
+[project.optional-dependencies]
+dev = ["pytest >>> 8"]
+""",
+            "invalid requirement",
+            None,
+            id="optional-invalid-requirement",
+        ),
+    ],
+)
+def test_parse_project_dependency_errors(parser, tmp_path, content, expected, secret):
+    content += """\
+
+[tool.conda.workspace]
+channels = ["conda-forge"]
+platforms = ["linux-64"]
+"""
+    path = tmp_path / "pyproject.toml"
+    path.write_text(content, encoding="utf-8")
+
+    with pytest.raises(WorkspaceParseError) as exc_info:
+        parser.parse(path)
+
+    message = str(exc_info.value)
+    assert expected in message.lower()
+    if secret is not None:
+        assert secret not in message
+
+
+def test_parse_non_table_optional_dependencies(parser, tmp_path):
+    content = """\
+[project]
+optional-dependencies = ["pytest"]
+
+[tool.conda.workspace]
+channels = ["conda-forge"]
+platforms = ["linux-64"]
+"""
+    path = tmp_path / "pyproject.toml"
+    path.write_text(content, encoding="utf-8")
+
+    with pytest.raises(WorkspaceParseError, match="must be a table"):
+        parser.parse(path)
+
+
+@pytest.mark.parametrize(
+    "feature_value, requirement, expected",
+    [
+        pytest.param(
+            '{ path = "./a" }',
+            "pkg @ ./b",
+            "conflicting direct sources",
+            id="path-conflict",
+        ),
+        pytest.param(
+            '{ git = "https://example.com/a.git" }',
+            "pkg @ git+https://example.com/b.git",
+            "conflicting direct sources",
+            id="git-conflict",
+        ),
+        pytest.param(
+            '{ url = "https://example.com/a.whl" }',
+            "pkg @ https://example.com/b.whl",
+            "conflicting direct sources",
+            id="url-conflict",
+        ),
+        pytest.param(
+            '{ path = "./a" }',
+            "pkg>=1",
+            "direct source and version constraints",
+            id="path-with-version",
+        ),
+        pytest.param(
+            '{ git = "https://example.com/a.git" }',
+            "pkg>=1",
+            "direct source and version constraints",
+            id="git-with-version",
+        ),
+        pytest.param(
+            '{ url = "https://example.com/a.whl" }',
+            "pkg>=1",
+            "direct source and version constraints",
+            id="url-with-version",
+        ),
+    ],
+)
+def test_parse_merges_feature_direct_source_conflicts(
+    parser, tmp_path, feature_value, requirement, expected
+):
+    content = f"""\
+[tool.conda.workspace]
+channels = ["conda-forge"]
+platforms = ["linux-64"]
+
+[tool.conda.feature.dev.pypi-dependencies]
+pkg = {feature_value}
+
+[dependency-groups]
+dev = ["{requirement}"]
+"""
+    path = tmp_path / "pyproject.toml"
+    path.write_text(content, encoding="utf-8")
+
+    with pytest.raises(WorkspaceParseError) as exc_info:
+        parser.parse(path)
+
+    assert expected in str(exc_info.value)
+
+
+def test_parse_merges_feature_direct_source_extras(parser, tmp_path):
+    content = """\
+[tool.conda.workspace]
+channels = ["conda-forge"]
+platforms = ["linux-64"]
+
+[tool.conda.feature.dev.pypi-dependencies]
+pkg = { path = "./a", extras = ["existing"] }
+
+[dependency-groups]
+dev = ["pkg[grouped] @ ./a", "pkg @ ./a"]
+"""
+    path = tmp_path / "pyproject.toml"
+    path.write_text(content, encoding="utf-8")
+
+    dependency = parser.parse(path).features["dev"].pypi_dependencies["pkg"]
+    assert dependency.path == "./a"
+    assert dependency.extras == ("existing", "grouped")

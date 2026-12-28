@@ -11,7 +11,10 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
+from urllib.request import url2pathname
 
 import tomlkit
 from packaging.requirements import InvalidRequirement, Requirement
@@ -224,43 +227,236 @@ class PyprojectTomlParser(ManifestParser):
 
         parse_features_and_envs(source, config, path, self)
 
+        project = data.get("project", {})
+        project_name = project.get("name")
+        project_dependencies = self._parse_project_dependencies(
+            project.get("dependencies"),
+            path,
+        )
+        default_feature = config.features[Feature.DEFAULT_NAME]
+        for dependency in project_dependencies.values():
+            self._merge_group_dependency(
+                default_feature.pypi_dependencies,
+                dependency,
+                "[project.dependencies]",
+                path,
+            )
+
+        optional_groups = self._parse_optional_dependency_groups(
+            project.get("optional-dependencies"),
+            path,
+        )
+        optional_cache: dict[str, dict[str, PyPIDependency]] = {}
+        if optional_groups:
+            for name, dependencies in self._expand_optional_dependency_groups(
+                optional_groups,
+                path,
+                project_name=project_name,
+                cache=optional_cache,
+            ).items():
+                self._merge_feature_dependencies(
+                    config,
+                    name,
+                    dependencies,
+                    path,
+                    kind="Optional dependency group",
+                )
+
         dependency_groups = data.get("dependency-groups")
         if dependency_groups is not None:
             for name, group_feature in self.parse_dependency_groups(
-                dependency_groups, path
+                dependency_groups,
+                path,
+                project_name=project_name,
+                optional_groups=optional_groups,
+                optional_cache=optional_cache,
             ).items():
-                normalized_group = normalize_package_name(name)
-                matching = [
-                    feature
-                    for feature_name, feature in config.features.items()
-                    if normalize_package_name(feature_name) == normalized_group
-                ]
-                if not matching:
-                    config.features[name] = group_feature
-                    continue
-                if len(matching) > 1:
-                    raise WorkspaceParseError(
-                        path,
-                        f"Dependency group '{name}' matches multiple workspace"
-                        " features after name normalization.",
-                    )
-                feature = matching[0]
-                present = {
-                    normalize_package_name(dependency.name)
-                    for dependency in feature.pypi_dependencies.values()
-                }
-                for dep_name, dependency in group_feature.pypi_dependencies.items():
-                    normalized = normalize_package_name(dependency.name)
-                    if normalized in present:
-                        continue
-                    feature.pypi_dependencies[dep_name] = dependency
-                    present.add(normalized)
+                self._merge_feature_dependencies(
+                    config,
+                    name,
+                    group_feature.pypi_dependencies,
+                    path,
+                    kind="Dependency group",
+                )
         return config
+
+    def _parse_project_dependencies(
+        self,
+        raw: Any,
+        path: Path,
+    ) -> dict[str, PyPIDependency]:
+        if raw is None:
+            return {}
+        if not isinstance(raw, list):
+            raise WorkspaceParseError(
+                path, "[project.dependencies] must be a list of requirements."
+            )
+        dependencies: dict[str, PyPIDependency] = {}
+        for item in raw:
+            if not isinstance(item, str):
+                raise WorkspaceParseError(
+                    path,
+                    "[project.dependencies] entries must be requirement strings.",
+                )
+            dependency = self._parse_pep508_requirement(
+                item, "[project.dependencies]", path
+            )
+            self._merge_group_dependency(
+                dependencies,
+                dependency,
+                "[project.dependencies]",
+                path,
+            )
+        return dependencies
+
+    def _parse_optional_dependency_groups(
+        self,
+        raw: Any,
+        path: Path,
+    ) -> dict[str, tuple[str, list[Any]]]:
+        if raw is None:
+            return {}
+        if not isinstance(raw, Mapping):
+            raise WorkspaceParseError(
+                path, "[project.optional-dependencies] must be a table."
+            )
+        groups: dict[str, tuple[str, list[Any]]] = {}
+        for name, items in raw.items():
+            if not isinstance(
+                name, str
+            ) or not self._DEPENDENCY_GROUP_NAME_RE.fullmatch(name):
+                raise WorkspaceParseError(
+                    path,
+                    f"Invalid group name {name!r}: optional dependency group names"
+                    " must start and end with a letter or digit and contain only"
+                    " letters, digits, '.', '_', and '-'.",
+                )
+            normalized = normalize_package_name(name)
+            if normalized in groups:
+                raise WorkspaceParseError(
+                    path,
+                    f"Optional dependency group '{name}' conflicts with optional"
+                    f" dependency group '{groups[normalized][0]}' after name"
+                    " normalization.",
+                )
+            if not isinstance(items, list):
+                raise WorkspaceParseError(
+                    path,
+                    f"Optional dependency group '{name}' must be a list of"
+                    " requirements.",
+                )
+            groups[normalized] = (name, items)
+        return groups
+
+    def _expand_optional_dependency_groups(
+        self,
+        groups: dict[str, tuple[str, list[Any]]],
+        path: Path,
+        *,
+        project_name: str | None,
+        cache: dict[str, dict[str, PyPIDependency]],
+    ) -> dict[str, dict[str, PyPIDependency]]:
+        return {
+            name: self._expand_optional_dependency_group(
+                normalized,
+                groups,
+                path,
+                project_name=project_name,
+                stack=[],
+                cache=cache,
+            )
+            for normalized, (name, _) in groups.items()
+        }
+
+    def _expand_optional_dependency_group(
+        self,
+        normalized: str,
+        groups: dict[str, tuple[str, list[Any]]],
+        path: Path,
+        *,
+        project_name: str | None,
+        stack: list[tuple[str, str]],
+        cache: dict[str, dict[str, PyPIDependency]],
+    ) -> dict[str, PyPIDependency]:
+        key = ("optional-dependencies", normalized)
+        if key in stack:
+            chain = " -> ".join([*(name for _, name in stack), normalized])
+            raise WorkspaceParseError(
+                path,
+                f"Optional dependency group cycle detected: {chain}.",
+            )
+        cached = cache.get(normalized)
+        if cached is not None:
+            return cached
+        name, items = groups[normalized]
+        dependencies: dict[str, PyPIDependency] = {}
+        next_stack = [*stack, key]
+        context = f"Optional dependency group '{name}'"
+        for item in items:
+            if not isinstance(item, str):
+                raise WorkspaceParseError(
+                    path,
+                    f"{context} entries must be requirement strings.",
+                )
+            if self._expand_self_reference(
+                item,
+                context=context,
+                path=path,
+                project_name=project_name,
+                optional_groups=groups,
+                optional_cache=cache,
+                stack=next_stack,
+                dependencies=dependencies,
+            ):
+                continue
+            dependency = self._parse_pep508_requirement(item, context, path)
+            self._merge_group_dependency(dependencies, dependency, context, path)
+        cache[normalized] = dependencies
+        return dependencies
+
+    def _merge_feature_dependencies(
+        self,
+        config: WorkspaceConfig,
+        name: str,
+        dependencies: dict[str, PyPIDependency],
+        path: Path,
+        *,
+        kind: str,
+    ) -> None:
+        normalized_group = normalize_package_name(name)
+        matching = [
+            feature
+            for feature_name, feature in config.features.items()
+            if normalize_package_name(feature_name) == normalized_group
+        ]
+        if not matching:
+            feature = Feature(name=name)
+            config.features[name] = feature
+        elif len(matching) > 1:
+            raise WorkspaceParseError(
+                path,
+                f"{kind} '{name}' matches multiple workspace features after name"
+                " normalization.",
+            )
+        else:
+            feature = matching[0]
+        context = f"{kind} '{name}'"
+        for dependency in dependencies.values():
+            self._merge_group_dependency(
+                feature.pypi_dependencies,
+                dependency,
+                context,
+                path,
+            )
 
     def parse_dependency_groups(
         self,
         raw: Any,
         path: Path,
+        *,
+        project_name: str | None = None,
+        optional_groups: Mapping[str, tuple[str, list[Any]]] | None = None,
+        optional_cache: dict[str, dict[str, PyPIDependency]] | None = None,
     ) -> dict[str, Feature]:
         """Expand a PEP 735 ``[dependency-groups]`` table into features.
 
@@ -284,12 +480,6 @@ class PyprojectTomlParser(ManifestParser):
                     " digits, '.', '_', and '-'.",
                 )
             normalized = normalize_package_name(name)
-            if normalized == Feature.DEFAULT_NAME:
-                raise WorkspaceParseError(
-                    path,
-                    f"Dependency group '{name}' is not allowed because the name is"
-                    " reserved for the workspace default feature.",
-                )
             if normalized in groups:
                 raise WorkspaceParseError(
                     path,
@@ -305,6 +495,8 @@ class PyprojectTomlParser(ManifestParser):
 
         features: dict[str, Feature] = {}
         expanded: dict[str, dict[str, PyPIDependency]] = {}
+        resolved_optional_groups = optional_groups or {}
+        resolved_optional_cache = optional_cache if optional_cache is not None else {}
         for normalized, (name, _) in groups.items():
             dependencies = self._expand_dependency_group(
                 normalized,
@@ -312,6 +504,9 @@ class PyprojectTomlParser(ManifestParser):
                 path,
                 stack=[],
                 cache=expanded,
+                project_name=project_name,
+                optional_groups=resolved_optional_groups,
+                optional_cache=resolved_optional_cache,
             )
             features[name] = Feature(name=name, pypi_dependencies=dependencies)
         return features
@@ -322,11 +517,15 @@ class PyprojectTomlParser(ManifestParser):
         groups: dict[str, tuple[str, list[Any]]],
         path: Path,
         *,
-        stack: list[str],
+        stack: list[tuple[str, str]],
         cache: dict[str, dict[str, PyPIDependency]],
+        project_name: str | None = None,
+        optional_groups: Mapping[str, tuple[str, list[Any]]] | None = None,
+        optional_cache: dict[str, dict[str, PyPIDependency]] | None = None,
     ) -> dict[str, PyPIDependency]:
-        if normalized in stack:
-            chain = " -> ".join([*stack, normalized])
+        key = ("dependency-groups", normalized)
+        if key in stack:
+            chain = " -> ".join([*(name for _, name in stack), normalized])
             raise WorkspaceParseError(
                 path,
                 f"Dependency group include cycle detected: {chain}.",
@@ -336,9 +535,23 @@ class PyprojectTomlParser(ManifestParser):
             return cached
         name, items = groups[normalized]
         dependencies: dict[str, PyPIDependency] = {}
-        next_stack = [*stack, normalized]
+        next_stack = [*stack, key]
+        context = f"Dependency group '{name}'"
+        resolved_optional_groups = optional_groups or {}
+        resolved_optional_cache = optional_cache if optional_cache is not None else {}
         for item in items:
             if isinstance(item, str):
+                if self._expand_self_reference(
+                    item,
+                    context=context,
+                    path=path,
+                    project_name=project_name,
+                    optional_groups=resolved_optional_groups,
+                    optional_cache=resolved_optional_cache,
+                    stack=next_stack,
+                    dependencies=dependencies,
+                ):
+                    continue
                 self._add_dependency_group_requirement(
                     item,
                     name,
@@ -347,12 +560,12 @@ class PyprojectTomlParser(ManifestParser):
                 )
                 continue
             if isinstance(item, Mapping):
-                for key in item:
-                    if key != "include-group":
+                for item_key in item:
+                    if item_key != "include-group":
                         raise WorkspaceParseError(
                             path,
                             f"Dependency group '{name}' has an unsupported key"
-                            f" '{key}'; only 'include-group' is supported.",
+                            f" '{item_key}'; only 'include-group' is supported.",
                         )
                 if "include-group" not in item:
                     raise WorkspaceParseError(
@@ -380,12 +593,15 @@ class PyprojectTomlParser(ManifestParser):
                     path,
                     stack=next_stack,
                     cache=cache,
+                    project_name=project_name,
+                    optional_groups=resolved_optional_groups,
+                    optional_cache=resolved_optional_cache,
                 )
                 for dependency in included_dependencies.values():
                     self._merge_group_dependency(
                         dependencies,
                         dependency,
-                        name,
+                        context,
                         path,
                     )
                 continue
@@ -397,6 +613,112 @@ class PyprojectTomlParser(ManifestParser):
         cache[normalized] = dependencies
         return dependencies
 
+    def _expand_self_reference(
+        self,
+        raw_requirement: str,
+        *,
+        context: str,
+        path: Path,
+        project_name: str | None,
+        optional_groups: Mapping[str, tuple[str, list[Any]]],
+        optional_cache: dict[str, dict[str, PyPIDependency]],
+        stack: list[tuple[str, str]],
+        dependencies: dict[str, PyPIDependency],
+    ) -> bool:
+        if not project_name or not isinstance(project_name, str):
+            return False
+        try:
+            requirement = Requirement(raw_requirement)
+        except InvalidRequirement:
+            return False
+        if requirement.marker is not None:
+            return False
+        if normalize_package_name(requirement.name) != normalize_package_name(
+            project_name
+        ):
+            return False
+        if requirement.url is not None or str(requirement.specifier):
+            raise WorkspaceParseError(
+                path,
+                f"{context} self-reference '{requirement.name}' cannot include"
+                " version constraints or direct URLs.",
+            )
+        if not requirement.extras:
+            raise WorkspaceParseError(
+                path,
+                f"{context} self-reference '{requirement.name}' must specify at"
+                " least one extra from [project.optional-dependencies].",
+            )
+        for extra in sorted(requirement.extras):
+            normalized = normalize_package_name(extra)
+            if normalized not in optional_groups:
+                raise WorkspaceParseError(
+                    path,
+                    f"{context} self-reference '{requirement.name}' requests missing"
+                    f" extra '{extra}' from [project.optional-dependencies].",
+                )
+            expanded = self._expand_optional_dependency_group(
+                normalized,
+                optional_groups,
+                path,
+                project_name=project_name,
+                stack=stack,
+                cache=optional_cache,
+            )
+            for dependency in expanded.values():
+                self._merge_group_dependency(
+                    dependencies,
+                    dependency,
+                    context,
+                    path,
+                )
+        return True
+
+    def _parse_pep508_requirement(
+        self,
+        raw_requirement: str,
+        context: str,
+        path: Path,
+    ) -> PyPIDependency:
+        try:
+            requirement = Requirement(raw_requirement)
+        except InvalidRequirement:
+            raise WorkspaceParseError(
+                path,
+                f"{context} contains an invalid requirement:"
+                f" {redact_url_text(raw_requirement)}.",
+            ) from None
+        if requirement.marker is not None:
+            raise WorkspaceParseError(
+                path,
+                f"{context} requirement '{requirement.name}' uses an environment"
+                " marker, which workspace features cannot represent.",
+            )
+        path_value: str | None = None
+        url_value: str | None = None
+        if requirement.url is not None:
+            split = urlsplit(requirement.url)
+            if not split.scheme:
+                path_value = requirement.url
+            elif split.scheme == "file" and split.netloc in ("", "localhost"):
+                path_value = url2pathname(split.path)
+            else:
+                url_value = requirement.url
+        dependency = PyPIDependency(
+            name=requirement.name,
+            spec=str(requirement.specifier),
+            extras=tuple(sorted(requirement.extras)),
+            path=path_value,
+            url=url_value,
+        )
+        if dependency.redacted() != dependency:
+            raise WorkspaceParseError(
+                path,
+                f"{context} requirement '{dependency.name}' has a"
+                " credential-bearing direct URL.",
+            )
+        return dependency
+
     def _add_dependency_group_requirement(
         self,
         raw_requirement: str,
@@ -404,40 +726,37 @@ class PyprojectTomlParser(ManifestParser):
         dependencies: dict[str, PyPIDependency],
         path: Path,
     ) -> None:
-        try:
-            requirement = Requirement(raw_requirement)
-        except InvalidRequirement:
-            raise WorkspaceParseError(
-                path,
-                f"Dependency group '{group_name}' contains an invalid requirement:"
-                f" {redact_url_text(raw_requirement)}.",
-            ) from None
-        if requirement.marker is not None:
-            raise WorkspaceParseError(
-                path,
-                f"Dependency group '{group_name}' requirement"
-                f" '{requirement.name}' uses an environment marker, which"
-                " workspace features cannot represent.",
+        context = f"Dependency group '{group_name}'"
+        dependency = self._parse_pep508_requirement(raw_requirement, context, path)
+        self._merge_group_dependency(dependencies, dependency, context, path)
+
+    @staticmethod
+    def _direct_source(dependency: PyPIDependency) -> tuple[object, ...] | None:
+        if dependency.path is not None:
+            return ("path", dependency.path)
+        if dependency.git is not None:
+            return (
+                "git",
+                dependency.git,
+                dependency.branch,
+                dependency.tag,
+                dependency.rev,
             )
-        dependency = PyPIDependency(
-            name=requirement.name,
-            spec=str(requirement.specifier),
-            extras=tuple(sorted(requirement.extras)),
-            url=requirement.url,
-        )
-        if dependency.redacted() != dependency:
-            raise WorkspaceParseError(
-                path,
-                f"Dependency group '{group_name}' requirement '{dependency.name}'"
-                " has a credential-bearing direct URL.",
-            )
-        self._merge_group_dependency(dependencies, dependency, group_name, path)
+        if dependency.url is not None:
+            return ("url", dependency.url)
+        return None
+
+    @staticmethod
+    def _specifier_set(spec: str) -> SpecifierSet:
+        if not spec or spec == "*":
+            return SpecifierSet()
+        return SpecifierSet(spec)
 
     def _merge_group_dependency(
         self,
         dependencies: dict[str, PyPIDependency],
         dependency: PyPIDependency,
-        group_name: str,
+        context: str,
         path: Path,
     ) -> None:
         normalized = normalize_package_name(dependency.name)
@@ -446,33 +765,33 @@ class PyprojectTomlParser(ManifestParser):
             dependencies[normalized] = dependency
             return
         extras = tuple(sorted({*existing.extras, *dependency.extras}))
-        if existing.url is not None or dependency.url is not None:
-            if (
-                existing.url is not None
-                and dependency.url is not None
-                and existing.url != dependency.url
-            ):
-                raise WorkspaceParseError(
-                    path,
-                    f"Dependency group '{group_name}' repeats '{existing.name}'"
-                    " with conflicting direct URLs.",
+        existing_source = self._direct_source(existing)
+        dependency_source = self._direct_source(dependency)
+        if existing_source is not None or dependency_source is not None:
+            if existing_source is not None and dependency_source is not None:
+                if existing_source != dependency_source:
+                    raise WorkspaceParseError(
+                        path,
+                        f"{context} repeats '{existing.name}' with conflicting"
+                        " direct sources.",
+                    )
+                source_dependency = existing
+            else:
+                source_dependency = (
+                    existing if existing_source is not None else dependency
                 )
-            url_dependency = existing if existing.url is not None else dependency
-            other = dependency if url_dependency is existing else existing
-            if other.spec:
-                raise WorkspaceParseError(
-                    path,
-                    f"Dependency group '{group_name}' repeats '{existing.name}'"
-                    " with a direct URL and version constraints.",
-                )
-            dependencies[normalized] = PyPIDependency(
-                name=existing.name,
-                spec=url_dependency.spec,
-                extras=extras,
-                url=url_dependency.url,
-            )
+                other = dependency if source_dependency is existing else existing
+                if other.spec and other.spec != "*":
+                    raise WorkspaceParseError(
+                        path,
+                        f"{context} repeats '{existing.name}' with a direct source"
+                        " and version constraints.",
+                    )
+            dependencies[normalized] = replace(source_dependency, extras=extras)
             return
-        combined = SpecifierSet(existing.spec) & SpecifierSet(dependency.spec)
+        combined = self._specifier_set(existing.spec) & self._specifier_set(
+            dependency.spec
+        )
         dependencies[normalized] = PyPIDependency(
             name=existing.name,
             spec=str(combined),

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import io
 import os
+import sys
+import types
 from copy import deepcopy
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -7386,3 +7388,68 @@ def test_satisfiability_rejects_unknown_environment(
         check_lockfile_satisfiability(
             config, input_data, "linux-64", environment="unknown"
         )
+
+
+@pytest.mark.parametrize(
+    "pypi_table",
+    [
+        pytest.param(
+            '[tool.conda.feature.test.pypi-dependencies]\nrequests = ">=3"',
+            id="project-pypi-dependency",
+        ),
+        pytest.param(
+            '[dependency-groups]\ntest = ["requests>=3"]',
+            id="dependency-group",
+        ),
+    ],
+)
+def test_satisfiability_exact_target_merges_conda_and_pypi_constraints(
+    tmp_path: Path,
+    lockfile_data_factory,
+    monkeypatch: pytest.MonkeyPatch,
+    pypi_table: str,
+) -> None:
+    manifest = tmp_path / "pyproject.toml"
+    manifest.write_text(
+        f"""\
+[tool.conda.workspace]
+channels = ["conda-forge"]
+platforms = ["linux-64"]
+
+[tool.conda.dependencies]
+requests = ">=2"
+
+{pypi_table}
+
+[tool.conda.environments]
+test = {{ features = ["test"] }}
+""",
+        encoding="utf-8",
+    )
+    config = PyprojectTomlParser().parse(manifest)
+    requests_url = (
+        "https://conda.anaconda.org/conda-forge/noarch/requests-2.0.0-py_0.conda"
+    )
+    data = lockfile_data_factory()
+    data["environments"]["default"]["packages"]["linux-64"] = [{"conda": requests_url}]
+    data["environments"]["test"] = deepcopy(data["environments"]["default"])
+    data["packages"] = [{"conda": requests_url, "sha256": "c" * 64}]
+    conda_pypi = types.ModuleType("conda_pypi")
+    translate = types.ModuleType("conda_pypi.translate")
+    translate.pypi_to_conda_name = lambda name: name.replace("-", "_")
+    monkeypatch.setitem(sys.modules, "conda_pypi", conda_pypi)
+    monkeypatch.setitem(sys.modules, "conda_pypi.translate", translate)
+    monkeypatch.setattr(
+        "conda_workspaces.envs._build_pypi_specs",
+        lambda resolved: [],
+    )
+    loader = CondaLockLoader(tmp_path / "conda.lock", data=data)
+
+    status = loader.check_targets(
+        config,
+        [("test", "linux-64")],
+        match_budget_scope="target",
+    )
+
+    assert status.status == LockfileStatus.OUT_OF_DATE
+    assert "requests" in status.reason

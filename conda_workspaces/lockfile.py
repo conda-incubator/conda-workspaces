@@ -457,6 +457,7 @@ def check_lockfile_satisfiability(
                     env_obj, current_lock_platform
                 ),
             )
+            target_resolved.apply_conda_overrides()
         else:
             from .resolver import resolve_environment
 

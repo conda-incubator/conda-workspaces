@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json as json_module
+import sys
+import types
 from io import StringIO
 from typing import TYPE_CHECKING
 
@@ -1151,3 +1153,48 @@ line-length = 120
     assert data["project"] == {"name": "my-pkg", "version": "0.1.0"}
     assert data["tool"]["ruff"] == {"line-length": 120}
     assert data["tool"]["conda"]["workspace"]["platforms"] == ["linux-64"]
+
+
+def test_export_omits_conda_provided_pypi_dependency(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    export_console: Console,
+) -> None:
+    conda_pypi = types.ModuleType("conda_pypi")
+    translate = types.ModuleType("conda_pypi.translate")
+    translate.pypi_to_conda_name = lambda name: name.replace("-", "_")
+    monkeypatch.setitem(sys.modules, "conda_pypi", conda_pypi)
+    monkeypatch.setitem(sys.modules, "conda_pypi.translate", translate)
+    (tmp_path / "conda.toml").write_text(
+        """\
+[workspace]
+channels = ["conda-forge"]
+platforms = ["linux-64"]
+
+[dependencies]
+requests = ">=2"
+
+[pypi-dependencies]
+requests = ">=3"
+""",
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+    output = tmp_path / "exported.toml"
+
+    assert (
+        execute_export(
+            make_args(
+                _DEFAULTS,
+                output=output,
+                format="conda-toml",
+                export_platforms=["linux-64"],
+            ),
+            console=export_console,
+        )
+        == 0
+    )
+
+    data = tomlkit.loads(output.read_text(encoding="utf-8")).unwrap()
+    assert "pypi-dependencies" not in data
+    assert set(data["dependencies"]["requests"].split(",")) == {">=2", ">=3"}

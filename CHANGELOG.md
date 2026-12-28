@@ -8,11 +8,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
-- Add PEP 735 `[dependency-groups]` support to `pyproject.toml`. Each group
-  becomes an opt-in workspace feature and its requirements are resolved as
-  PyPI dependencies. `include-group` entries expand inline, explicit conda
-  dependencies override matching PyPI entries, and the lockfile covers
-  selected groups. (#243)
+- Add `pyproject.toml` `[project.dependencies]`,
+  `[project.optional-dependencies]`, and PEP 735 `[dependency-groups]`
+  support. Requirements merge constraints and extras, expand `include-group`
+  and `project-name[extra]` references, and treat relative or `file:`
+  references as local paths. A conda dependency matching a PyPI requirement
+  now keeps both the conda and PyPI constraints. (#243)
 
 ## 0.14.1 — 2026-12-19
 

@@ -95,6 +95,85 @@ class ResolvedEnvironment:
         """Return the concrete conda subdir for a declared platform name."""
         return self.platform_subdirs.get(platform, platform)
 
+    def apply_conda_overrides(self) -> None:
+        """Merge matching PyPI constraints and extras into conda dependencies.
+
+        PyPI dependencies are translated with conda-pypi's name mapping and
+        compared exactly with declared conda package names.  Matching PyPI
+        requirements contribute their version constraint and extras to the
+        conda ``MatchSpec`` and are then removed.  Direct path/git/url sources
+        cannot be merged and raise ``SolveError``.  Leaves both dependency sets
+        unchanged when ``conda-pypi`` is unavailable.
+        """
+        if not self.conda_dependencies or not self.pypi_dependencies:
+            return
+        try:
+            from conda_pypi.translate import (  # type: ignore[import-untyped]
+                pypi_to_conda_name,
+            )
+        except ImportError:
+            return
+        from .exceptions import SolveError
+
+        conda_keys_by_name = {
+            spec.name: key
+            for key, spec in self.conda_dependencies.items()
+            if spec.name is not None
+        }
+        remaining: dict[str, PyPIDependency] = {}
+        for key, dependency in self.pypi_dependencies.items():
+            conda_name = pypi_to_conda_name(dependency.name)
+            conda_key = conda_keys_by_name.get(conda_name)
+            if conda_key is None:
+                remaining[key] = dependency
+                continue
+            if dependency.path or dependency.git or dependency.url:
+                raise SolveError(
+                    self.name,
+                    f"PyPI dependency '{dependency.redacted()}' has a direct source"
+                    f" that conflicts with conda dependency '{conda_name}'.",
+                )
+            self.conda_dependencies[conda_key] = self._merge_pypi_constraint(
+                self.conda_dependencies[conda_key],
+                dependency,
+            )
+        self.pypi_dependencies = remaining
+
+    @staticmethod
+    def _merge_pypi_constraint(
+        spec: MatchSpec,
+        dependency: PyPIDependency,
+    ) -> MatchSpec:
+        from conda.models.version import VersionSpec
+
+        fields = {
+            name: raw
+            for name in MatchSpec.FIELD_NAMES
+            if (raw := spec.get_raw_value(name)) is not None
+        }
+        existing_version = spec.version
+        if dependency.spec:
+            pypi_version = VersionSpec(dependency.spec)
+            merged_version = (
+                pypi_version
+                if existing_version is None
+                else VersionSpec.merge(existing_version, pypi_version)
+            )
+            fields["version"] = str(merged_version)
+        extras = tuple(
+            sorted(
+                {
+                    *(spec.get_raw_value("extras") or ()),
+                    *dependency.extras,
+                }
+            )
+        )
+        if extras:
+            fields["extras"] = extras
+        else:
+            fields.pop("extras", None)
+        return MatchSpec(**fields)
+
     def requested_packages_for_export(
         self,
         exact_packages: Iterable[PackageRecord] | None = None,
@@ -490,10 +569,7 @@ def resolve_environment(
         env,
         selected_platform,
     )
-    if resolved.pypi_dependencies and resolved.conda_dependencies:
-        from .envs import filter_conda_overridden_pypi_dependencies
-
-        filter_conda_overridden_pypi_dependencies(resolved)
+    resolved.apply_conda_overrides()
     resolved.channels = config.merged_channels(env)
     resolved.system_requirements = config.merged_system_requirements(
         env,

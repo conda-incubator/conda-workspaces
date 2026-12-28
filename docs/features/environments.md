@@ -182,30 +182,66 @@ installed yet. `conda workspace install` skips them with a warning. If
 `conda-pypi` is not installed, version-only PyPI dependencies are skipped
 with a warning, while local path dependencies raise an installation error.
 
-See the [PyPI dependencies tutorial](../tutorials/pypi-dependencies.md)
-for a full walkthrough including editable installs and troubleshooting.
+### Python project dependencies
 
-### PEP 735 dependency groups
-
-Top-level PEP 735 `[dependency-groups]` keys in `pyproject.toml` become
-opt-in workspace features:
+`pyproject.toml` project metadata is read alongside the embedded conda
+workspace tables:
 
 ```toml
-[dependency-groups]
+[project]
+name = "my-project"
+dependencies = ["requests>=2", "my-local-pkg @ ./local"]
+
+[project.optional-dependencies]
 test = ["pytest>=8", "coverage[toml]"]
-docs = [{ include-group = "test" }, "sphinx"]
+
+[dependency-groups]
+dev = ["my-project[test]", "ruff"]
+docs = [{ include-group = "dev" }, "sphinx"]
 
 [tool.conda.environments]
 test = { features = ["test"] }
-docs = { features = ["docs"] }
+dev = { features = ["dev"] }
 ```
 
-`include-group` expands the referenced group's requirements inline. Groups
-are not added to the `default` environment automatically; an environment
-must select the group feature. Explicit conda dependencies override matching
-PyPI requirements from dependency groups, including names that differ only
-by case, hyphens, underscores, or dots. Environment markers are rejected
-because workspace features cannot represent them.
+`[project.dependencies]` merges into the `default` feature.
+`[project.optional-dependencies]` and PEP 735 `[dependency-groups]` entries
+each become a feature of the same name, matched against existing features
+after PEP 503 name normalization. A `default` dependency group merges into the
+default feature. `include-group` expands the referenced dependency group's
+requirements inline. Groups stay opt-in; an environment must select the group
+feature.
+
+Self-references such as `my-project[test]` in optional-dependency groups and
+dependency groups expand the named `[project.optional-dependencies]` extras.
+A self-reference must request at least one extra and cannot carry version
+constraints or direct URLs. Missing extras and cycles raise a parse error.
+
+Requirements for the same PyPI package combine: version specifiers are
+intersected and extras are unioned. This applies within a group, across
+`include-group` boundaries, and when a group or project dependency merges into
+an existing feature. Conflicting direct sources (path, git, or URL), or
+mixing a direct source with version constraints, raise a parse error.
+
+Relative references and `file:` URLs become local path dependencies. Git and
+remote URL references stay URL dependencies, which installation does not
+support yet. Manifest parsing rejects environment markers and
+credential-bearing direct URLs.
+
+### Conda and PyPI dependency interactions
+
+PyPI package names are matched against explicit conda dependencies using the
+`conda-pypi` name translation. Matching is exact in the conda package-name
+space: aliases such as `torch` to `pytorch` match, while unrelated names such
+as `generic` and `python-generic` do not. When a PyPI requirement matches a
+declared conda dependency, the PyPI version constraint and extras merge into
+that conda dependency's specification, and the PyPI entry is removed. A PyPI
+dependency with a path, git, or URL source that is also declared as a conda
+dependency raises an error. If `conda-pypi` is unavailable, matching is
+skipped and both dependency sets stay unchanged.
+
+See the [PyPI dependencies tutorial](../tutorials/pypi-dependencies.md)
+for a full walkthrough including editable installs and troubleshooting.
 
 ## No-default-feature
 
