@@ -371,7 +371,7 @@ class PyprojectTomlParser(ManifestParser):
     def _expand_optional_dependency_group(
         self,
         normalized: str,
-        groups: dict[str, tuple[str, list[Any]]],
+        groups: Mapping[str, tuple[str, list[Any]]],
         path: Path,
         *,
         project_name: str | None,
