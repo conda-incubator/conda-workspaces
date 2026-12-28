@@ -27,6 +27,7 @@ from .models import (
     MatchSpec,
     has_match_spec_url_credentials,
     has_url_credentials,
+    normalize_package_name,
     redact_url_text,
 )
 from .terminal import escape_for_console
@@ -188,14 +189,11 @@ class ResolvedEnvironment:
                 else VersionSpec.merge(existing_version, pypi_version)
             )
             fields["version"] = str(merged_version)
-        extras = tuple(
-            sorted(
-                {
-                    *(spec.get_raw_value("extras") or ()),
-                    *dependency.extras,
-                }
-            )
+        existing_extras = tuple(
+            normalize_package_name(extra)
+            for extra in spec.get_raw_value("extras") or ()
         )
+        extras = tuple(sorted({*existing_extras, *dependency.extras}))
         if extras:
             fields["extras"] = extras
         else:

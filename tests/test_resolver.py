@@ -734,10 +734,11 @@ def test_apply_conda_overrides_merges_versions_and_extras(
                 "numpy >=1,<3",
                 channel="conda-forge",
                 build="py312_0",
+                extras=("extra_one",),
             )
         },
         pypi_dependencies={
-            "numpy": PyPIDependency(name="numpy", spec=">=2", extras=("extra",)),
+            "numpy": PyPIDependency(name="numpy", spec=">=2", extras=("extra-one",)),
         },
     )
 
@@ -746,7 +747,7 @@ def test_apply_conda_overrides_merges_versions_and_extras(
     assert resolved.pypi_dependencies == {}
     spec = resolved.conda_dependencies["numpy"]
     assert set(str(spec.version).split(",")) == {">=1", "<3", ">=2"}
-    assert spec.get_raw_value("extras") == ("extra",)
+    assert spec.get_raw_value("extras") == ("extra-one",)
     assert spec.get_raw_value("build") == "py312_0"
     assert spec.get_raw_value("channel").canonical_name == "conda-forge"
 

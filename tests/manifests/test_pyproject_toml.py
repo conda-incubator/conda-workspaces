@@ -1265,6 +1265,26 @@ dev = ["pkg[grouped] @ ./a", "pkg @ ./a"]
     assert dependency.extras == ("existing", "grouped")
 
 
+def test_parse_normalizes_extras_across_dependency_sources(parser, tmp_path):
+    content = """\
+[tool.conda.workspace]
+channels = ["conda-forge"]
+platforms = ["linux-64"]
+
+[tool.conda.feature.dev.pypi-dependencies]
+pkg = { extras = ["TOML", "Http2"] }
+
+[dependency-groups]
+dev = ["pkg[toml,http2]>=1"]
+"""
+    path = tmp_path / "pyproject.toml"
+    path.write_text(content, encoding="utf-8")
+
+    dependency = parser.parse(path).features["dev"].pypi_dependencies["pkg"]
+    assert dependency.extras == ("http2", "toml")
+    assert dependency.spec == ">=1"
+
+
 @pytest.mark.parametrize(
     "feature_value",
     [

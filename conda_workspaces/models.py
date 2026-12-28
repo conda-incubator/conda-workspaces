@@ -45,9 +45,9 @@ _URL_CANDIDATE_TERMINATORS = frozenset("'\"<>")
 def normalize_package_name(name: str) -> str:
     """Return the PEP 503 canonical form used for manifest name matching.
 
-    Matches dependency-group, feature, and PyPI package names across manifest
-    tables. Conda package-name matching in the resolver uses conda's own
-    package-name space after ``conda-pypi`` translation.
+    Matches dependency-group, feature, extra, and PyPI package names across
+    manifest tables. Conda package-name matching in the resolver uses conda's
+    own package-name space after ``conda-pypi`` translation.
     """
     return canonicalize_name(name)
 
@@ -347,6 +347,10 @@ class PyPIDependency:
     rev: str | None = None
     url: str | None = None
     marker: str | None = None
+
+    def __post_init__(self) -> None:
+        extras = dict.fromkeys(normalize_package_name(extra) for extra in self.extras)
+        object.__setattr__(self, "extras", tuple(extras))
 
     def __str__(self) -> str:
         base = self.name
