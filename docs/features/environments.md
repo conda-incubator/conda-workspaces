@@ -225,8 +225,10 @@ mixing a direct source with version constraints, raise a parse error.
 
 Relative references and `file:` URLs become local path dependencies. Git and
 remote URL references stay URL dependencies, which installation does not
-support yet. Manifest parsing rejects environment markers and
-credential-bearing direct URLs.
+support yet. Requirements with environment markers are rejected when an
+environment selects the feature containing them; unselected groups with
+markers do not block other environments. Credential-bearing direct URLs are
+rejected during manifest parsing.
 
 ### Conda and PyPI dependency interactions
 

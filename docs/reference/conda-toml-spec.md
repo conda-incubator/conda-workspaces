@@ -548,12 +548,14 @@ The same tables are accepted under `[tool.conda.<name>]` inside a
 Repeated requirements for a PyPI package intersect their version specifiers
 and union their extras. Relative and `file:` references become local path
 dependencies; git and remote URL references stay URL dependencies.
-Self-references of the form `project-name[extra]` in optional dependency
-groups and dependency groups expand the named `[project.optional-dependencies]`
-extras. Missing extras, cycles, markers, credential-bearing URLs, and
-conflicting direct sources are parse errors. When a PyPI requirement matches
-an explicit conda dependency through the `conda-pypi` name mapping, its
-constraint and extras merge into the conda dependency.
+Self-references such as `project-name[extra]` in optional dependency groups
+and dependency groups expand the named `[project.optional-dependencies]`
+extras. The parser rejects missing extras, cycles, credential-bearing URLs, and
+conflicting direct sources. It also rejects a feature that uses environment
+markers when an environment selects that feature; unselected groups with
+markers do not affect other environments. When a PyPI requirement matches an
+explicit conda dependency through the `conda-pypi` name mapping, its constraint
+and extras merge into the conda dependency.
 
 When both `conda.toml` and `pyproject.toml` exist in the same
 directory, `conda.toml` wins.  When a `pyproject.toml` contains both

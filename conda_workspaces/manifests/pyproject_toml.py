@@ -688,12 +688,6 @@ class PyprojectTomlParser(ManifestParser):
                 f"{context} contains an invalid requirement:"
                 f" {redact_url_text(raw_requirement)}.",
             ) from None
-        if requirement.marker is not None:
-            raise WorkspaceParseError(
-                path,
-                f"{context} requirement '{requirement.name}' uses an environment"
-                " marker, which workspace features cannot represent.",
-            )
         path_value: str | None = None
         url_value: str | None = None
         if requirement.url is not None:
@@ -710,6 +704,7 @@ class PyprojectTomlParser(ManifestParser):
             extras=tuple(sorted(requirement.extras)),
             path=path_value,
             url=url_value,
+            marker=str(requirement.marker) if requirement.marker is not None else None,
         )
         if dependency.redacted() != dependency:
             raise WorkspaceParseError(
@@ -771,6 +766,7 @@ class PyprojectTomlParser(ManifestParser):
             return
         existing = dependencies[existing_key]
         extras = tuple(sorted({*existing.extras, *dependency.extras}))
+        marker = existing.marker or dependency.marker
         existing_source = self._direct_source(existing)
         dependency_source = self._direct_source(dependency)
         if existing_source is not None or dependency_source is not None:
@@ -806,7 +802,9 @@ class PyprojectTomlParser(ManifestParser):
                         git=source_dependency.url.removeprefix("git+"),
                         url=None,
                     )
-            dependencies[existing_key] = replace(source_dependency, extras=extras)
+            dependencies[existing_key] = replace(
+                source_dependency, extras=extras, marker=marker
+            )
             return
         combined = self._specifier_set(existing.spec) & self._specifier_set(
             dependency.spec
@@ -815,6 +813,7 @@ class PyprojectTomlParser(ManifestParser):
             name=existing.name,
             spec=str(combined),
             extras=extras,
+            marker=marker,
         )
 
     def has_tasks(self, path: Path, *, reject_symlinks: bool = False) -> bool:

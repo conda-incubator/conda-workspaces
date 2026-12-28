@@ -35,6 +35,7 @@ from .exceptions import (
     EnvironmentNotFoundError,
     FeatureNotFoundError,
     PlatformError,
+    WorkspaceParseError,
 )
 from .paths import is_path_segment, portable_path_key
 
@@ -345,21 +346,26 @@ class PyPIDependency:
     tag: str | None = None
     rev: str | None = None
     url: str | None = None
+    marker: str | None = None
 
     def __str__(self) -> str:
         base = self.name
         if self.extras:
             base = f"{base}[{','.join(self.extras)}]"
         if self.git:
-            return f"{base} @ git+{self.git}"
-        if self.path:
+            value = f"{base} @ git+{self.git}"
+        elif self.path:
             prefix = "-e " if self.editable else ""
-            return f"{prefix}{base} @ {self.path}"
-        if self.url:
-            return f"{base} @ {self.url}"
-        if self.spec:
-            return f"{base}{self.spec}"
-        return base
+            value = f"{prefix}{base} @ {self.path}"
+        elif self.url:
+            value = f"{base} @ {self.url}"
+        elif self.spec:
+            value = f"{base}{self.spec}"
+        else:
+            value = base
+        if self.marker:
+            return f"{value}; {self.marker}"
+        return value
 
     def to_toml(self) -> str | dict[str, object]:
         """Return this dependency in its manifest representation."""
@@ -384,10 +390,16 @@ class PyPIDependency:
             path=redact_url_text(self.path) if self.path else None,
             git=redact_url_text(self.git) if self.git else None,
             url=redact_url_text(self.url) if self.url else None,
+            marker=redact_url_text(self.marker) if self.marker else None,
         )
 
     def to_manifest_toml(self) -> str | dict[str, object]:
         """Return a safe manifest value without changing direct URL semantics."""
+        if self.marker is not None:
+            raise ValueError(
+                f"PyPI dependency '{self.name}' uses an environment marker that"
+                " workspace manifests cannot represent."
+            )
         if self.redacted() != self:
             raise ValueError(
                 f"PyPI dependency '{self.name}' has a direct URL that cannot be"
@@ -432,6 +444,17 @@ class Feature:
     @property
     def is_default(self) -> bool:
         return self.name == self.DEFAULT_NAME
+
+    def marker_dependency(self) -> PyPIDependency | None:
+        """Return the first PyPI dependency carrying an environment marker."""
+        for dependency in self.pypi_dependencies.values():
+            if dependency.marker is not None:
+                return dependency
+        for dependencies in self.target_pypi_dependencies.values():
+            for dependency in dependencies.values():
+                if dependency.marker is not None:
+                    return dependency
+        return None
 
 
 @dataclass
@@ -715,6 +738,16 @@ class WorkspaceConfig:
             if fname not in seen:
                 result.append(self.features[fname])
                 seen.add(fname)
+
+        for feature in result:
+            dependency = feature.marker_dependency()
+            if dependency is not None:
+                raise WorkspaceParseError(
+                    self.manifest_path or "<workspace>",
+                    f"Feature '{feature.name}' requirement '{dependency.name}' uses"
+                    " an environment marker, which workspace features cannot"
+                    " represent.",
+                )
 
         return result
 

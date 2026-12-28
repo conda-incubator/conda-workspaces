@@ -464,19 +464,6 @@ channels = ["conda-forge"]
 platforms = ["linux-64"]
 
 [dependency-groups]
-dev = ["pytest; python_version >= '3.11'"]
-""",
-            "marker",
-            None,
-            id="marker-requirement",
-        ),
-        pytest.param(
-            """\
-[tool.conda.workspace]
-channels = ["conda-forge"]
-platforms = ["linux-64"]
-
-[dependency-groups]
 dev = [{ foo = "bar" }]
 """,
             "unsupported key 'foo'",
@@ -997,15 +984,6 @@ dependencies = "pytest"
         pytest.param(
             """\
 [project]
-dependencies = ["pytest; python_version >= '3.11'"]
-""",
-            "marker",
-            None,
-            id="project-marker",
-        ),
-        pytest.param(
-            """\
-[project]
 dependencies = ["pkg @ https://user:secret@example.com/pkg.whl"]
 """,
             "credential",
@@ -1043,15 +1021,6 @@ dev_tools = ["coverage"]
         pytest.param(
             """\
 [project.optional-dependencies]
-dev = ["pytest; python_version >= '3.11'"]
-""",
-            "marker",
-            None,
-            id="optional-marker",
-        ),
-        pytest.param(
-            """\
-[project.optional-dependencies]
 dev = ["pytest >>> 8"]
 """,
             "invalid requirement",
@@ -1077,6 +1046,99 @@ platforms = ["linux-64"]
     assert expected in message.lower()
     if secret is not None:
         assert secret not in message
+
+
+@pytest.mark.parametrize(
+    ("content", "environment"),
+    [
+        pytest.param(
+            """\
+[project]
+dependencies = ["pytest; python_version >= '3.11'"]
+""",
+            "default",
+            id="project-marker",
+        ),
+        pytest.param(
+            """\
+[project.optional-dependencies]
+dev = ["pytest; python_version >= '3.11'"]
+
+[tool.conda.environments]
+dev = { features = ["dev"] }
+""",
+            "dev",
+            id="optional-group-marker",
+        ),
+        pytest.param(
+            """\
+[dependency-groups]
+dev = ["pytest; python_version >= '3.11'"]
+
+[tool.conda.environments]
+dev = { features = ["dev"] }
+""",
+            "dev",
+            id="dependency-group-marker",
+        ),
+        pytest.param(
+            """\
+[dependency-groups]
+dev = ["pytest; python_version >= '3.11'"]
+all = [{ include-group = "dev" }]
+
+[tool.conda.environments]
+all = { features = ["all"] }
+""",
+            "all",
+            id="included-group-marker",
+        ),
+    ],
+)
+def test_marker_requirements_are_rejected_when_feature_is_resolved(
+    parser,
+    tmp_path,
+    content,
+    environment,
+):
+    content = (
+        """\
+[tool.conda.workspace]
+channels = ["conda-forge"]
+platforms = ["linux-64"]
+
+"""
+        + content
+    )
+    path = tmp_path / "pyproject.toml"
+    path.write_text(content, encoding="utf-8")
+
+    config = parser.parse(path)
+
+    with pytest.raises(WorkspaceParseError, match="marker"):
+        config.resolve_features(config.environments[environment])
+
+
+def test_unselected_dependency_group_marker_does_not_block_default_environment(
+    parser,
+    tmp_path,
+):
+    content = """\
+[tool.conda.workspace]
+channels = ["conda-forge"]
+platforms = ["linux-64"]
+
+[dependency-groups]
+dev = ["pytest; python_version >= '3.11'"]
+"""
+    path = tmp_path / "pyproject.toml"
+    path.write_text(content, encoding="utf-8")
+
+    config = parser.parse(path)
+
+    assert config.resolve_features(config.environments["default"]) == [
+        config.features["default"]
+    ]
 
 
 def test_parse_non_table_optional_dependencies(parser, tmp_path):
