@@ -185,6 +185,28 @@ with a warning, while local path dependencies raise an installation error.
 See the [PyPI dependencies tutorial](../tutorials/pypi-dependencies.md)
 for a full walkthrough including editable installs and troubleshooting.
 
+### PEP 735 dependency groups
+
+Top-level PEP 735 `[dependency-groups]` keys in `pyproject.toml` become
+opt-in workspace features:
+
+```toml
+[dependency-groups]
+test = ["pytest>=8", "coverage[toml]"]
+docs = [{ include-group = "test" }, "sphinx"]
+
+[tool.conda.environments]
+test = { features = ["test"] }
+docs = { features = ["docs"] }
+```
+
+`include-group` expands the referenced group's requirements inline. Groups
+are not added to the `default` environment automatically; an environment
+must select the group feature. Explicit conda dependencies override matching
+PyPI requirements from dependency groups, including names that differ only
+by case, hyphens, underscores, or dots. Environment markers are rejected
+because workspace features cannot represent them.
+
 ## No-default-feature
 
 An environment can opt out of inheriting the default feature:

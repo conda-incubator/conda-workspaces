@@ -537,6 +537,11 @@ The same tables are accepted under `[tool.conda.<name>]` inside a
 | `[environments.<name>.target.<platform>]` | `[tool.conda.environments.<name>.target.<platform>]` |
 | `[tasks]` | `[tool.conda.tasks]` |
 
+`pyproject.toml` may also contain a top-level PEP 735 `[dependency-groups]`
+table, outside the embedded tables above. Each group key becomes a
+workspace feature of the same name, with the group's requirements added as
+PyPI dependencies.
+
 When both `conda.toml` and `pyproject.toml` exist in the same
 directory, `conda.toml` wins.  When a `pyproject.toml` contains both
 `[tool.conda]` and `[tool.pixi]` tables, `[tool.conda]` wins.

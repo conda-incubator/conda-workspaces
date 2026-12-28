@@ -1109,6 +1109,28 @@ def test_build_pypi_specs_skips_path_deps(
     assert specs[0].name == "normal"
 
 
+def test_build_pypi_specs_skips_conda_override_aliases(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    conda_pypi = types.ModuleType("conda_pypi")
+    tr_mod = types.ModuleType("conda_pypi.translate")
+    tr_mod.pypi_to_conda_name = lambda name: "pytorch" if name == "torch" else name
+    monkeypatch.setitem(sys.modules, "conda_pypi", conda_pypi)
+    monkeypatch.setitem(sys.modules, "conda_pypi.translate", tr_mod)
+    resolved = ResolvedEnvironment(
+        name="default",
+        conda_dependencies={"pytorch": MatchSpec("pytorch >=2")},
+        pypi_dependencies={
+            "torch": PyPIDependency(name="torch", spec=">=2"),
+            "requests": PyPIDependency(name="requests", spec=">=2"),
+        },
+    )
+
+    specs = _build_pypi_specs(resolved)
+
+    assert [spec.name for spec in specs] == ["requests"]
+
+
 @pytest.mark.parametrize(
     "pypi_deps",
     [

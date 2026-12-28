@@ -64,6 +64,7 @@ from conda_workspaces.lockfile import (
     render_lockfile,
     write_lockfile,
 )
+from conda_workspaces.manifests.pyproject_toml import PyprojectTomlParser
 from conda_workspaces.models import (
     Channel,
     Environment,
@@ -7180,6 +7181,47 @@ def test_satisfiability_validates_translated_pypi_roots(
 
     result = check_lockfile_satisfiability(config, data, "linux-64")
 
+    assert result.status == LockfileStatus.OUT_OF_DATE
+    assert "requests" in result.reason
+
+
+def test_satisfiability_includes_dependency_group_pypi_requirements(
+    tmp_path: Path,
+    lockfile_data_factory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    manifest = tmp_path / "pyproject.toml"
+    manifest.write_text(
+        """\
+[tool.conda.workspace]
+channels = ["conda-forge"]
+platforms = ["linux-64", "osx-arm64"]
+
+[tool.conda.dependencies]
+python = ">=3.10"
+
+[dependency-groups]
+test = ["requests>=3"]
+
+[tool.conda.environments]
+test = { features = ["test"] }
+""",
+        encoding="utf-8",
+    )
+    config = PyprojectTomlParser().parse(manifest)
+    data = lockfile_data_factory()
+    data["environments"]["test"] = deepcopy(data["environments"]["default"])
+    monkeypatch.setattr(
+        "conda_workspaces.envs._build_pypi_specs",
+        lambda resolved: [
+            MatchSpec(f"{dep.name}{dep.spec}")
+            for dep in resolved.pypi_dependencies.values()
+        ],
+    )
+
+    result = check_lockfile_satisfiability(config, data, "linux-64")
+
+    assert resolve_environment(config, "default").pypi_dependencies == {}
     assert result.status == LockfileStatus.OUT_OF_DATE
     assert "requests" in result.reason
 

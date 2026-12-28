@@ -204,6 +204,12 @@ If the workspace table omits `name` or `version`, conda-workspaces uses
 the corresponding value from `[project]`. The workspace description is
 also read from `[project]`.
 
+Top-level PEP 735 `[dependency-groups]` entries are also read from
+`pyproject.toml`: each group key becomes a feature of the same name, while
+`[tool.conda.*]` or `[tool.pixi.*]` continue to own workspace settings and
+environment definitions. See [environments](features/environments.md#pypi-dependencies)
+for an example.
+
 ::::{tab-set}
 
 :::{tab-item} tool.conda

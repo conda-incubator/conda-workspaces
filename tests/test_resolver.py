@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import sys
+import types
 from typing import TYPE_CHECKING
 
 import pytest
@@ -13,6 +15,7 @@ from conda_workspaces.exceptions import (
     EnvironmentNotFoundError,
     PlatformError,
 )
+from conda_workspaces.manifests.pyproject_toml import PyprojectTomlParser
 from conda_workspaces.models import (
     Channel,
     Environment,
@@ -535,3 +538,124 @@ def test_resolve_platform_error_recognizes_excluded_custom_name(
     assert ("Unknown platform" in error.error_message) is (suggestion is not None)
     suggestions = [hint for hint in error.hints if hint.startswith("Did you mean")]
     assert suggestions == ([f"Did you mean '{suggestion}'?"] if suggestion else [])
+
+
+@pytest.mark.parametrize(
+    ("feature_conda", "target_conda", "platform", "conda_name", "overridden"),
+    [
+        pytest.param(
+            {"my_pkg": MatchSpec("my_pkg >=1")},
+            {},
+            "linux-64",
+            "my_pkg",
+            True,
+            id="same-feature-name-normalization",
+        ),
+        pytest.param(
+            {"numpy": MatchSpec("numpy >=1")},
+            {"osx-arm64": {"My-Pkg": MatchSpec("my-pkg >=2")}},
+            "osx-arm64",
+            "My-Pkg",
+            True,
+            id="target-platform-override",
+        ),
+        pytest.param(
+            {"numpy": MatchSpec("numpy >=1")},
+            {"osx-arm64": {"My-Pkg": MatchSpec("my-pkg >=2")}},
+            "linux-64",
+            "numpy",
+            False,
+            id="target-platform-other-platform",
+        ),
+    ],
+)
+def test_conda_dependency_overrides_matching_pypi_dependency(
+    feature_conda: dict[str, MatchSpec],
+    target_conda: dict[str, dict[str, MatchSpec]],
+    platform: str,
+    conda_name: str,
+    overridden: bool,
+) -> None:
+    default_feature = Feature(
+        name="default",
+        conda_dependencies=feature_conda,
+        pypi_dependencies={
+            "My-Pkg": PyPIDependency(name="My-Pkg", spec=">=1"),
+            "requests": PyPIDependency(name="requests", spec=">=2"),
+        },
+        target_conda_dependencies=target_conda,
+    )
+    config = WorkspaceConfig(
+        channels=[Channel("conda-forge")],
+        platforms=["linux-64", "osx-arm64"],
+        features={"default": default_feature},
+        environments={"default": Environment(name="default")},
+    )
+
+    resolved = resolve_environment(config, "default", platform=platform)
+
+    assert conda_name in resolved.conda_dependencies
+    assert "requests" in resolved.pypi_dependencies
+    if overridden:
+        assert "My-Pkg" not in resolved.pypi_dependencies
+    else:
+        assert "My-Pkg" in resolved.pypi_dependencies
+    assert "My-Pkg" in default_feature.pypi_dependencies
+
+
+def test_dependency_group_conda_override_across_features(tmp_path) -> None:
+    manifest = tmp_path / "pyproject.toml"
+    manifest.write_text(
+        """\
+[tool.conda.workspace]
+channels = ["conda-forge"]
+platforms = ["linux-64"]
+
+[tool.conda.dependencies]
+My-Pkg = ">=1"
+
+[dependency-groups]
+test = ["my-pkg>=2", "requests>=2"]
+
+[tool.conda.environments]
+test = { features = ["test"] }
+""",
+        encoding="utf-8",
+    )
+    config = PyprojectTomlParser().parse(manifest)
+
+    default = resolve_environment(config, "default")
+    assert "my-pkg" not in default.pypi_dependencies
+    test = resolve_environment(config, "test")
+    assert "My-Pkg" in test.conda_dependencies
+    assert "my-pkg" not in test.pypi_dependencies
+    assert "requests" in test.pypi_dependencies
+
+
+def test_resolve_environment_filters_conda_pypi_aliases(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    conda_pypi = types.ModuleType("conda_pypi")
+    translate = types.ModuleType("conda_pypi.translate")
+    translate.pypi_to_conda_name = lambda name: "pytorch" if name == "torch" else name
+    monkeypatch.setitem(sys.modules, "conda_pypi", conda_pypi)
+    monkeypatch.setitem(sys.modules, "conda_pypi.translate", translate)
+    default_feature = Feature(
+        name="default",
+        conda_dependencies={"pytorch": MatchSpec("pytorch >=2")},
+        pypi_dependencies={
+            "torch": PyPIDependency(name="torch", spec=">=2"),
+            "requests": PyPIDependency(name="requests", spec=">=2"),
+        },
+    )
+    config = WorkspaceConfig(
+        channels=[Channel("conda-forge")],
+        platforms=["linux-64"],
+        features={"default": default_feature},
+        environments={"default": Environment(name="default")},
+    )
+
+    resolved = resolve_environment(config, "default")
+
+    assert "pytorch" in resolved.conda_dependencies
+    assert set(resolved.pypi_dependencies) == {"requests"}

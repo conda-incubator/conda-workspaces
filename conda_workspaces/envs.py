@@ -35,7 +35,11 @@ from conda.models.match_spec import MatchSpec
 
 from .context import isolated_package_cache
 from .exceptions import CondaWorkspacesError, EnvironmentNotInstalledError, SolveError
-from .models import has_url_credentials, redact_url_text
+from .models import (
+    has_url_credentials,
+    normalize_package_name,
+    redact_url_text,
+)
 from .parsing import validate_document_limits
 from .paths import (
     anchored_directory,
@@ -410,13 +414,41 @@ def _build_pypi_specs(
         )
 
     specs: list[MatchSpec] = []
+    conda_names = {normalize_package_name(name) for name in resolved.conda_dependencies}
     for dep in pypi_deps:
         conda_name = pypi_to_conda_name(dep.name)
+        if normalize_package_name(conda_name) in conda_names:
+            continue
         spec = MatchSpec(f"{conda_name}{dep.spec}" if dep.spec else conda_name)
         if dep.extras:
             spec = MatchSpec(spec, extras=dep.extras)
         specs.append(spec)
     return specs
+
+
+def filter_conda_overridden_pypi_dependencies(
+    resolved: ResolvedEnvironment,
+) -> None:
+    """Remove PyPI dependencies whose conda name is explicitly declared.
+
+    Uses conda-pypi's name mapping when available so aliases such as
+    ``torch`` to ``pytorch`` are covered as well.
+    """
+    if not resolved.pypi_dependencies or not resolved.conda_dependencies:
+        return
+    try:
+        from conda_pypi.translate import (  # type: ignore[import-untyped]
+            pypi_to_conda_name,
+        )
+    except ImportError:
+        return
+    conda_names = {normalize_package_name(name) for name in resolved.conda_dependencies}
+    resolved.pypi_dependencies = {
+        name: dependency
+        for name, dependency in resolved.pypi_dependencies.items()
+        if normalize_package_name(pypi_to_conda_name(dependency.name))
+        not in conda_names
+    }
 
 
 def _install_path_deps(

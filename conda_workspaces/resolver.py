@@ -490,6 +490,10 @@ def resolve_environment(
         env,
         selected_platform,
     )
+    if resolved.pypi_dependencies and resolved.conda_dependencies:
+        from .envs import filter_conda_overridden_pypi_dependencies
+
+        filter_conda_overridden_pypi_dependencies(resolved)
     resolved.channels = config.merged_channels(env)
     resolved.system_requirements = config.merged_system_requirements(
         env,
