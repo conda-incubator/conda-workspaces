@@ -26,7 +26,7 @@ from packaging.markers import Marker
 from packaging.utils import canonicalize_name
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Iterator
+    from collections.abc import Container, Iterable, Iterator
 
     from packaging.requirements import Requirement
 
@@ -1070,41 +1070,56 @@ class WorkspaceConfig:
         an earlier one instead of adding its limits. An environment gets its own
         entry for each package where that would make a difference.
         """
-        features = {}
-        for name, feature in self.features.items():
-            alone = Environment(name, features=[] if feature.is_default else [name])
-            sources = {
-                canonicalize_name(dependency.name)
-                for platform in self.platforms
-                for dependency in self.merged_pypi_dependencies(
-                    alone, platform
-                ).values()
-                if dependency.has_source
+
+        def listing(skipped: Container[str] = ()) -> WorkspaceConfig:
+            features = {
+                name: replace(
+                    feature,
+                    pypi_dependencies=PyPIDependency.by_name(
+                        PyPIDependency.add_shared(
+                            feature.pypi_dependencies,
+                            [
+                                requirement
+                                for requirement in feature.requirements.values()
+                                if requirement.name not in skipped
+                            ],
+                        ).values()
+                    ),
+                    requirements={},
+                )
+                for name, feature in self.features.items()
             }
-            merged = PyPIDependency.add_shared(
-                feature.pypi_dependencies,
-                [
-                    requirement
-                    for requirement in feature.requirements.values()
-                    if not requirement.has_source or requirement.name in sources
-                ],
-            )
-            features[name] = replace(
-                feature,
-                pypi_dependencies=PyPIDependency.by_name(merged.values()),
-                requirements={},
-            )
-        config = replace(self, features=features, environments={})
+            return replace(self, features=features)
+
+        wanted = {
+            name: {
+                platform: PyPIDependency.by_name(
+                    self.merged_pypi_dependencies(environment, platform).values()
+                )
+                for platform in self.platforms
+            }
+            for name, environment in self.environments.items()
+        }
+        # A table cannot say that something else provides a package in some
+        # environments, so the environments that do need it list it themselves.
+        config = listing()
+        skipped = {
+            canonicalize_name(dependency.name)
+            for name, environment in self.environments.items()
+            for platform, row in wanted[name].items()
+            for dependency in config.merged_pypi_dependencies(
+                environment, platform
+            ).values()
+            if dependency.name not in row
+        }
+        config = replace(listing(skipped), environments={})
         for name, environment in self.environments.items():
             rows = {}
-            for platform in self.platforms:
+            for platform, row in wanted[name].items():
                 listed = config.merged_pypi_dependencies(environment, platform)
-                wanted = self.merged_pypi_dependencies(environment, platform)
                 rows[platform] = {
-                    name: dependency
-                    for name, dependency in PyPIDependency.by_name(
-                        wanted.values()
-                    ).items()
+                    package: dependency
+                    for package, dependency in row.items()
                     if dependency not in listed.values()
                 }
             own = dict(environment.pypi_dependencies)
@@ -1119,21 +1134,19 @@ class WorkspaceConfig:
                 for platform, row in rows.items():
                     if row:
                         targets[platform] = targets.get(platform, {}) | row
-            config.environments[name] = replace(
+            changed = replace(
                 environment, pypi_dependencies=own, target_pypi_dependencies=targets
             )
-            for platform in self.platforms:
-                wanted = self.merged_pypi_dependencies(environment, platform)
-                listed = config.merged_pypi_dependencies(
-                    config.environments[name], platform
-                )
-                for dependency in wanted.values():
+            for platform, row in wanted[name].items():
+                listed = config.merged_pypi_dependencies(changed, platform)
+                for package, dependency in row.items():
                     if dependency not in listed.values():
                         raise CondaWorkspacesError(
-                            f"Environment '{name}' lists '{dependency.name}' for"
-                            f" overlapping targets, so conda.toml cannot hold its"
-                            f" limits for {platform}. List it for one target only."
+                            f"Environment '{name}' lists '{package}' for overlapping"
+                            f" targets, so conda.toml cannot hold its limits for"
+                            f" {platform}. List it for one target only."
                         )
+            config.environments[name] = changed
         return config
 
     def merged_system_requirements(
