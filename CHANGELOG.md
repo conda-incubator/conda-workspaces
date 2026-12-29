@@ -6,13 +6,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
-### Added
-
-- Use `requires-python` from `[project]` as the `python` dependency of a
-  workspace defined in `pyproject.toml`. A `python` dependency in the workspace
-  configuration takes precedence. If your workspace had no `python` dependency,
-  run `conda workspace lock` after upgrading. (#244)
-
 ### Changed
 
 - A list under `[target.<platform>.tasks]` now names the tasks to run on that

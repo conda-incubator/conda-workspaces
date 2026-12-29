@@ -204,13 +204,6 @@ If the workspace table omits `name` or `version`, conda-workspaces uses
 the corresponding value from `[project]`. The workspace description is
 also read from `[project]`.
 
-If `[project]` sets `requires-python`, you don't need to repeat it as a
-dependency. `requires-python = ">=3.11"` has the same effect as
-`python = ">=3.11"` in `[tool.conda.dependencies]`. A `python` dependency you
-declare yourself, including one for a feature, environment, or platform,
-replaces it wherever that dependency applies. Environments with
-`no-default-feature = true` don't use `requires-python`.
-
 ::::{tab-set}
 
 :::{tab-item} tool.conda

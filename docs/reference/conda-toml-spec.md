@@ -550,9 +550,6 @@ The same tables are accepted under `[tool.conda.<name>]` inside a
 | `[environments.<name>.target.<platform>]` | `[tool.conda.environments.<name>.target.<platform>]` |
 | `[tasks]` | `[tool.conda.tasks]` |
 
-If `[tool.conda.dependencies]` has no `python` entry,
-`[project].requires-python` is used as one.
-
 When both `conda.toml` and `pyproject.toml` exist in the same
 directory, `conda.toml` wins.  When a `pyproject.toml` contains both
 `[tool.conda]` and `[tool.pixi]` tables, `[tool.conda]` wins.

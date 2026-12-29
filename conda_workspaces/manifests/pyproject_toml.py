@@ -18,7 +18,7 @@ from ..exceptions import (
     TaskNotFoundError,
     WorkspaceParseError,
 )
-from ..models import Feature, MatchSpec, WorkspaceConfig
+from ..models import WorkspaceConfig
 from ..paths import atomic_write_text
 from .base import ManifestParser
 from .normalize import parse_feature_tasks, parse_tasks_and_targets
@@ -210,12 +210,6 @@ class PyprojectTomlParser(ManifestParser):
         )
 
         parse_features_and_envs(source, config, path, self)
-
-        requires_python = data.get("project", {}).get("requires-python")
-        dependencies = config.features[Feature.DEFAULT_NAME].conda_dependencies
-        if requires_python and "python" not in dependencies:
-            # MatchSpec(version=...) misreads "==3.11.*" and rejects spaces.
-            dependencies["python"] = MatchSpec(f"python {requires_python}")
         return config
 
     def has_tasks(self, path: Path, *, reject_symlinks: bool = False) -> bool:
