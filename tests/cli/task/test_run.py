@@ -100,6 +100,12 @@ def env_prefix_stub(monkeypatch):
 
 
 @pytest.fixture
+def linux_host(monkeypatch):
+    """Run as if on linux-64, whatever machine runs the tests."""
+    monkeypatch.setattr(Context, "subdir", "linux-64")
+
+
+@pytest.fixture
 def dry_run_tree(tmp_path):
     """Return a function that dry-runs a task and gives its node in the tree."""
 
@@ -230,6 +236,60 @@ def test_execute_run_alias_quiet(tmp_path, capsys, fake_shell):
 
     assert result == 0
     assert capsys.readouterr().out == ""
+
+
+@pytest.mark.parametrize(
+    ("target", "environment", "expected"),
+    [
+        ("unix", None, "override"),
+        ("linux-*", None, "override"),
+        ("win", None, "base"),
+        ("gpu", None, "base"),
+        ("gpu", "cuda", "override"),
+        ("g*", "cuda", "override"),
+    ],
+)
+def test_execute_run_applies_targets_for_environment_platform(
+    workspace_task_file,
+    fake_shell,
+    env_prefix_stub,
+    linux_host,
+    tmp_path,
+    target,
+    environment,
+    expected,
+):
+    """Targets are matched with the platform that the environment uses here."""
+    env_prefix_stub["cuda"] = tmp_path
+    workspace_task_file.write_text(
+        '[workspace]\nname = "test"\nchannels = ["conda-forge"]\n'
+        'platforms = ["linux-64", { name = "gpu", platform = "linux-64" }]\n\n'
+        '[feature.cuda]\nplatforms = ["gpu"]\n\n[environments]\ncuda = ["cuda"]\n\n'
+        f'[tasks]\ngreet = "base"\n\n[target."{target}".tasks]\ngreet = "override"\n'
+    )
+
+    assert execute_run(_run_args(workspace_task_file, environment=environment)) == 0
+    assert [call[0] for call in fake_shell.calls] == [expected]
+
+
+@pytest.mark.parametrize("task_name", ["setup", "build"], ids=["named", "dependency"])
+def test_execute_run_rejects_task_for_other_platforms(
+    tmp_path, fake_shell, linux_host, task_name
+):
+    task_file = tmp_path / "conda.toml"
+    task_file.write_text(
+        '[tasks]\nbuild = { cmd = "make", depends-on = ["setup"] }\n\n'
+        '[target.osx.tasks]\nsetup = "brew bundle"\n\n'
+        '[target.win-64.tasks]\nsetup = "nmake setup"\n'
+    )
+
+    with pytest.raises(
+        CondaWorkspacesError, match="'setup' is not available on linux-64"
+    ) as exc_info:
+        execute_run(_run_args(task_file, task_name=task_name))
+
+    assert exc_info.value.hints == ["It is only defined for: osx, win-64"]
+    assert fake_shell.calls == []
 
 
 def test_execute_run_target_alias_default_env(

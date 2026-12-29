@@ -7,6 +7,7 @@ import io
 import json
 from typing import TYPE_CHECKING
 
+from conda.base.context import Context
 from rich.console import Console
 
 if TYPE_CHECKING:
@@ -57,6 +58,24 @@ def test_list_json(sample_yaml):
     assert "build" in data["tasks"]
     assert "file" in data
     assert "_setup" not in data["tasks"]
+
+
+def test_list_shows_tasks_for_this_platform(tmp_path, monkeypatch):
+    monkeypatch.setattr(Context, "subdir", "linux-64")
+    path = tmp_path / "conda.toml"
+    path.write_text(
+        '[tasks]\nbuild = "make"\nclean = "rm -rf build"\n\n'
+        '[target.unix.tasks]\nbuild = "make -j4"\n\n'
+        '[target.win.tasks]\nsetup = "nmake setup"\n'
+    )
+
+    console, buf = _make_console()
+    execute_list(_list_args(path, use_json=True), console=console)
+
+    assert json.loads(buf.getvalue())["tasks"] == {
+        "build": {"name": "build", "cmd": "make -j4"},
+        "clean": {"name": "clean", "cmd": "rm -rf build"},
+    }
 
 
 def test_list_shows_task_name(tmp_path):

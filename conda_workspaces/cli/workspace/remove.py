@@ -16,6 +16,7 @@ from ...envs import remove_environment
 from ...exceptions import CondaWorkspacesError
 from ...lockfile import lockfile_path, render_lockfile, validate_lockfile_output
 from ...manifests import detect_task_file, detect_workspace_file, find_parser
+from ...models import Task
 from ...paths import output_paths_collide
 from ...publication import WorkspacePublication
 from ...resolver import resolve_all_environments
@@ -147,6 +148,14 @@ def execute_remove(args: argparse.Namespace, *, console: Console | None = None) 
                             f" environment '{environment}'."
                         )
                 for target, override in (task.platforms or {}).items():
+                    if (
+                        isinstance(override, Task)
+                        and override.default_environment == environment
+                    ):
+                        references.append(
+                            f"Task '{task_name}' target '{target}' sets"
+                            f" default-environment to '{environment}'."
+                        )
                     for index, dependency in enumerate(override.depends_on or []):
                         if dependency.environment == environment:
                             references.append(

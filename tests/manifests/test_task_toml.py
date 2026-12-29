@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import pytest
+from conda.base.constants import KNOWN_SUBDIRS
 
 from conda_workspaces.exceptions import TaskNotFoundError, TaskParseError
+from conda_workspaces.manifests import find_parser
 from conda_workspaces.manifests.toml import CondaTomlParser, tasks_to_toml
 from conda_workspaces.models import Task, TaskArg, TaskDependency, TaskOverride
 
@@ -205,7 +208,7 @@ def test_tasks_to_toml_roundtrip(tmp_path):
         "lint": Task(
             name="lint",
             cmd=["ruff", "check"],
-            platforms={"win-64": TaskOverride(cmd=["ruff.exe", "check"])},
+            platforms={"win-64": Task(name="lint", cmd=["ruff.exe", "check"])},
         ),
         "check": Task(
             name="check",
@@ -224,12 +227,76 @@ def test_tasks_to_toml_roundtrip(tmp_path):
     assert CondaTomlParser().parse_tasks(out) == tasks
 
 
+@pytest.mark.parametrize(
+    "manifest",
+    [
+        """\
+[tasks]
+clean = "rm -rf build"
+build = "make"
+[target.unix.tasks]
+build = "make -j4"
+[target.osx.tasks]
+clean = "rm -rf build *.dSYM"
+build = "make -j8"
+""",
+        """\
+[target.osx-64.tasks]
+build = "make old"
+[target.unix.tasks]
+build = "make"
+""",
+        """\
+[tasks.build]
+cmd = "make"
+[tasks.build.target.osx-arm64]
+cwd = "src"
+[tasks.build.target.unix]
+env = { JOBS = "4" }
+""",
+        """\
+[target.win.tasks]
+build = "nmake"
+[target.unix.tasks]
+build = "make"
+[feature.dev.target.unix.tasks]
+test = "pytest"
+[feature.dev.target.win.tasks]
+test = "pytest -n0"
+""",
+        """\
+[target."linux-*".tasks]
+build = "make"
+[target.linux-64.tasks]
+test = "pytest"
+build = "make -j4"
+""",
+    ],
+    ids=["task-order", "broad-last", "task-targets", "features", "pattern"],
+)
+def test_tasks_to_toml_keeps_tasks_of_every_platform(tmp_path, manifest):
+    source, exported = tmp_path / "pixi.toml", tmp_path / "conda.toml"
+    source.write_text(manifest)
+    exported.write_text(tasks_to_toml(find_parser(source).parse_tasks(source)))
+
+    before, after = (
+        {
+            (name, subdir): replace(task.resolve_for_platform(subdir), platforms=None)
+            for name, task in find_parser(path).parse_tasks(path).items()
+            for subdir in KNOWN_SUBDIRS
+        }
+        for path in (source, exported)
+    )
+    assert after == before
+
+
 def test_tasks_to_toml_with_platforms(tmp_path):
     """Platform overrides should serialize to [target.<platform>.tasks] tables."""
     tasks = {
         "clean": Task(
             name="clean",
             cmd="rm -rf build/",
+            env={"CI": "1"},
             platforms={
                 "win-64": TaskOverride(cmd="rd /s /q build"),
             },
@@ -241,6 +308,6 @@ def test_tasks_to_toml_with_platforms(tmp_path):
     out = tmp_path / "conda.toml"
     out.write_text(toml_text)
     parsed = CondaTomlParser().parse_tasks(out)
-    assert parsed["clean"].platforms is not None
-    assert "win-64" in parsed["clean"].platforms
-    assert parsed["clean"].platforms["win-64"].cmd == "rd /s /q build"
+    assert parsed["clean"].resolve_for_platform("win-64") == Task(
+        name="clean", cmd="rd /s /q build", env={"CI": "1"}
+    )

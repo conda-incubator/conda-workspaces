@@ -155,7 +155,7 @@ favoring correctness over timestamp shortcuts.
 
 ![platform overrides demo](../../demos/platform-overrides.gif)
 
-Override task fields per platform using the `target` key:
+Define a task differently on one platform with a `target` table:
 
 ::::{tab-set}
 
@@ -181,6 +181,30 @@ clean = "{% if conda.is_win %}rd /s /q build{% else %}rm -rf build/{% endif %}"
 :::
 
 ::::
+
+A task under `[target.<platform>.tasks]` replaces the whole task on that
+platform, as in pixi. Repeat the dependencies, environment variables and other
+fields you want to keep.
+
+Besides a platform such as `win-64`, a target can be a family (`linux`, `osx`,
+`win`, or `unix` for Linux and macOS) or a pattern such as `"linux-*"`. If
+several tables match, the last one in the file wins, so put `[target.unix.tasks]`
+before `[target.osx-arm64.tasks]`.
+
+A task that is only defined in target tables can't run on other platforms, and
+`conda task list` leaves it out there.
+
+To change single fields and keep the rest, add `target` to the task itself.
+pixi doesn't accept this form:
+
+```toml
+[tasks.build]
+cmd = "make"
+depends-on = ["clean"]
+
+[tasks.build.target.win-64]
+cmd = "nmake"
+```
 
 ## Task environment targeting
 

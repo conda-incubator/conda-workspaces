@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import asdict, fields
+from itertools import permutations
 
 import pytest
 
@@ -30,6 +31,7 @@ from conda_workspaces.models import (
     WorkspaceConfig,
     has_url_credentials,
     has_url_credentials_in_data,
+    matching_targets,
     redact_channel_name,
     redact_channel_url,
     redact_url,
@@ -719,6 +721,64 @@ def test_config_merged_pypi_deps_with_target():
 
 
 @pytest.mark.parametrize(
+    ("platform", "subdir", "expected"),
+    [
+        ("linux-64", "linux-64", ["unix", "linux", "linux-*", "linux-64", "*"]),
+        ("osx-arm64", "osx-arm64", ["unix", "osx", "macos", "*"]),
+        ("win-64", "win-64", ["win", "*"]),
+        ("freebsd-64", "freebsd-64", ["unix", "*"]),
+        ("wasi-wasm32", "wasi-wasm32", ["*"]),
+        ("gpu", "linux-64", ["unix", "linux", "linux-64", "gpu", "g*", "*"]),
+    ],
+    ids=["linux", "osx", "win", "freebsd", "wasi", "named"],
+)
+def test_matching_targets(platform: str, subdir: str, expected: list[str]) -> None:
+    targets = "unix linux osx macos win linux-* linux-64 gpu g* *".split()
+
+    assert matching_targets(targets, platform, subdir) == expected
+
+
+@pytest.mark.parametrize(
+    "targets", permutations(["unix", "linux-64", "gpu"]), ids="-then-".join
+)
+def test_last_matching_target_wins(targets: tuple[str, ...]) -> None:
+    """The order in the manifest decides, not how specific a target is."""
+    environment = Environment(
+        name="default",
+        target_conda_dependencies={
+            target: {"tool": MatchSpec(f"tool={i}")} for i, target in enumerate(targets)
+        },
+        target_pypi_dependencies={
+            target: {"tool": PyPIDependency(name="tool", spec=f"=={i}")}
+            for i, target in enumerate(targets)
+        },
+    )
+    config = WorkspaceConfig(platforms=["gpu"], platform_subdirs={"gpu": "linux-64"})
+    task = Task(
+        name="tool",
+        platforms={
+            target: Task(name="tool", cmd=str(i)) for i, target in enumerate(targets)
+        },
+    )
+
+    conda = config.merged_conda_dependencies(environment, "gpu")
+    pypi = config.merged_pypi_dependencies(environment, "gpu")
+    assert conda["tool"] == MatchSpec("tool=2")
+    assert pypi["tool"].spec == "==2"
+    assert task.resolve_for_platform("linux-64", "gpu").cmd == "2"
+
+
+def test_resolution_work_counts_every_target_table() -> None:
+    """Tables for other platforms cost work too, because each name is compared."""
+    environment = Environment(
+        name="default",
+        target_conda_dependencies={f"win-{i}": {} for i in range(50)},
+    )
+
+    assert WorkspaceConfig().resolution_work_items(environment, "linux-64") > 50
+
+
+@pytest.mark.parametrize(
     ("platform", "expected"),
     [
         pytest.param("linux-64", {"cuda": "12.0", "glibc": "2.28"}, id="override"),
@@ -900,6 +960,22 @@ def test_resolve_platform_override(
     assert resolved.name == "clean"
     assert resolved.cmd == expected_cmd
     assert resolved.env == expected_env
+
+
+def test_resolve_merges_every_matching_override() -> None:
+    task = Task(
+        name="build",
+        cmd="make",
+        platforms={
+            "unix": TaskOverride(cwd="src", env={"JOBS": "2"}),
+            "osx-arm64": TaskOverride(env={"JOBS": "8"}),
+        },
+    )
+
+    resolved = task.resolve_for_platform("osx-arm64")
+
+    assert (resolved.cmd, resolved.cwd) == ("make", "src")
+    assert resolved.env == {"JOBS": "8"}
 
 
 @pytest.mark.parametrize(

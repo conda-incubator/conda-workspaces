@@ -10,6 +10,7 @@ from rich.table import Table
 
 from ...manifests import detect_and_parse_tasks
 from .. import status
+from .run import resolve_tasks_for_host
 
 if TYPE_CHECKING:
     import argparse
@@ -27,7 +28,11 @@ def execute_list(args: argparse.Namespace, *, console: Console | None = None) ->
 
     use_json = getattr(args, "json", False)
 
-    visible_tasks = {name: t for name, t in sorted(tasks.items()) if not t.is_hidden}
+    visible_tasks = {
+        name: task
+        for name, task in sorted(resolve_tasks_for_host(args, tasks).items())
+        if not task.is_hidden and not task.target_only
+    }
 
     if use_json:
         data: dict[str, dict[str, object]] = {}

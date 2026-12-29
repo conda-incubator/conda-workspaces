@@ -98,7 +98,9 @@ removed.
 
 ![multi-platform demo](../../demos/multi-platform.gif)
 
-Per-platform dependency overrides use `[target.<platform>]` tables:
+Per-platform dependency overrides use `[target.<platform>]` tables. A target can
+also be a family (`linux`, `osx`, `win` or `unix`) or a pattern such as
+`"linux-*"`. If several tables match, the last one in the file wins:
 
 ```toml
 [dependencies]

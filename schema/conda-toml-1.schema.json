@@ -467,7 +467,7 @@
     },
     "targets": {
       "type": "object",
-      "description": "Per-platform dependency overrides keyed by platform name.",
+      "description": "Per-platform dependency overrides. If several match, the last one wins.",
       "propertyNames": {
         "$ref": "#/$defs/platformName"
       },
@@ -477,7 +477,7 @@
     },
     "environmentTargets": {
       "type": "object",
-      "description": "Per-platform private environment dependencies keyed by platform name.",
+      "description": "Per-platform private environment dependencies. If several match, the last one wins.",
       "propertyNames": {
         "$ref": "#/$defs/platformName"
       },
@@ -510,7 +510,7 @@
         },
         "tasks": {
           "$ref": "#/$defs/tasks",
-          "description": "Platform-specific task overrides."
+          "description": "Tasks that replace the ones with the same name on this platform."
         }
       },
       "additionalProperties": false
@@ -659,7 +659,7 @@
             },
             "target": {
               "type": "object",
-              "description": "Per-platform overrides for this task, keyed by platform name.",
+              "description": "Fields of this task to change on one platform, keyed by platform name.",
               "propertyNames": { "$ref": "#/$defs/platformName" },
               "additionalProperties": { "$ref": "#/$defs/taskOverride" }
             }

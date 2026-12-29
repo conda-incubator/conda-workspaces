@@ -1349,6 +1349,43 @@ python = ">=3.10"
     assert doc["target"][platform]["dependencies"]["click"] == "*"
 
 
+@pytest.mark.parametrize(
+    ("targets", "overridden"),
+    [(("linux-64", "unix"), True), (("unix", "linux-64"), False)],
+    ids=["family-last", "platform-last"],
+)
+def test_add_target_warns_when_later_table_wins(
+    tmp_path: Path,
+    rich_console: Console,
+    targets: tuple[str, ...],
+    overridden: bool,
+) -> None:
+    path = tmp_path / "pixi.toml"
+    path.write_text(
+        """\
+[workspace]
+name = "family-target"
+channels = ["conda-forge"]
+platforms = ["linux-64", "win-64"]
+"""
+        + "".join(
+            f'\n[target.{target}.dependencies]\nnumpy = ">=1"\n' for target in targets
+        ),
+        encoding="utf-8",
+    )
+    args = make_args(
+        _DEFAULTS,
+        manifest_file=path,
+        specs=["numpy>=2"],
+        platform="linux-64",
+    )
+
+    assert execute_add(args, console=rich_console) == 0
+
+    output = rich_console.file.getvalue()
+    assert ("[target.unix.dependencies] overrides" in output) is overridden
+
+
 def test_add_target_accepts_feature_broadened_platform(tmp_path: Path) -> None:
     path = tmp_path / "pixi.toml"
     path.write_text(

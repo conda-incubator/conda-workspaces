@@ -13,6 +13,7 @@ import logging
 from typing import TYPE_CHECKING
 
 import tomlkit
+from conda.base.constants import KNOWN_SUBDIRS
 
 from ..exceptions import WorkspaceParseError
 from ..models import (
@@ -22,7 +23,7 @@ from ..models import (
     Feature,
     MatchSpec,
     PyPIDependency,
-    Task,
+    matching_targets,
     normalize_url_scheme,
     redact_channel_name,
 )
@@ -38,9 +39,7 @@ if TYPE_CHECKING:
     from pathlib import Path
     from typing import Any, ClassVar, NoReturn
 
-    from tomlkit.items import Array, InlineTable
-
-    from ..models import WorkspaceConfig
+    from ..models import Task, WorkspaceConfig
 
 log = logging.getLogger(__name__)
 
@@ -83,61 +82,51 @@ class CondaTomlParser(ManifestParser):
         return parse_tasks_and_targets(data)
 
 
+def target_coverage(target: str) -> int:
+    """Count the conda subdirs that *target* applies to.
+
+    The last matching table wins, so task export and manifest import write broad
+    targets first to let a platform override its family.
+    """
+    return sum(bool(matching_targets([target], s, s)) for s in KNOWN_SUBDIRS)
+
+
+def add_tasks(doc: tomlkit.TOMLDocument, tasks: dict[str, Task]) -> None:
+    """Add *tasks* to *doc*, with a ``[target.<platform>.tasks]`` for each override.
+
+    Shared by task export and manifest import, where *doc* can already have
+    ``[target.<platform>]`` tables with dependencies.
+
+    New tables go from broad to narrow, each with the task's final definition
+    for that target.
+
+    shortcut: a named platform's subdir is unknown here, so its table always
+    beats a family's. Pass the config if a manifest ever needs the reverse.
+    """
+    parser = CondaTomlParser()
+    task_table = tomlkit.table()
+    doc.add("tasks", task_table)
+    for name, task in tasks.items():
+        if not task.target_only:
+            task_table.add(name, parser.task_to_toml_inline(task))
+
+    targets = dict.fromkeys(t for task in tasks.values() for t in task.platforms or {})
+    for target in sorted(targets, key=target_coverage, reverse=True):
+        table = doc
+        for key in ("target", target):
+            table = table.setdefault(key, tomlkit.table(is_super_table=True))
+        target_tasks = table.setdefault("tasks", tomlkit.table())
+        for name, task in tasks.items():
+            if target in (task.platforms or {}):
+                target_tasks.add(
+                    name, parser.task_to_toml_inline(task.resolve_for_platform(target))
+                )
+
+
 def tasks_to_toml(tasks: dict[str, Task]) -> str:
     """Serialize a full task dict to ``conda.toml`` TOML string."""
-    parser = CondaTomlParser()
     doc = tomlkit.document()
-
-    task_table = tomlkit.table()
-    for name, task in tasks.items():
-        task_table.add(name, parser.task_to_toml_inline(task))
-    doc.add("tasks", task_table)
-
-    targets: dict[str, dict[str, str | Array | InlineTable]] = {}
-    for name, task in tasks.items():
-        if not task.platforms:
-            continue
-        for platform, override in task.platforms.items():
-            if isinstance(override, Task):
-                dependencies = tomlkit.array()
-                dependencies.extend(d.to_toml() for d in override.depends_on)
-                targets.setdefault(platform, {})[name] = dependencies
-                continue
-            override_table = tomlkit.inline_table()
-            if override.cmd is not None:
-                override_table.append("cmd", override.cmd)
-            if override.env is not None:
-                override_table.append("env", dict(override.env))
-            if override.cwd is not None:
-                override_table.append("cwd", override.cwd)
-            if override.clean_env is not None:
-                override_table.append("clean-env", override.clean_env)
-            if override.inputs is not None:
-                override_table.append("inputs", list(override.inputs))
-            if override.outputs is not None:
-                override_table.append("outputs", list(override.outputs))
-            if override.args is not None:
-                override_table.append("args", [a.to_toml() for a in override.args])
-            if override.depends_on is not None:
-                override_table.append(
-                    "depends-on",
-                    [d.to_toml() for d in override.depends_on],
-                )
-            if len(override_table) == 1 and isinstance(override.cmd, str):
-                targets.setdefault(platform, {})[name] = str(override_table["cmd"])
-            else:
-                targets.setdefault(platform, {})[name] = override_table
-
-    for platform, platform_tasks in targets.items():
-        target_tbl = tomlkit.table(is_super_table=True)
-        tasks_tbl = tomlkit.table()
-        for tname, tval in platform_tasks.items():
-            tasks_tbl.add(tname, tval)
-        target_tbl.add("tasks", tasks_tbl)
-        doc.setdefault("target", tomlkit.table(is_super_table=True)).add(
-            platform, target_tbl
-        )
-
+    add_tasks(doc, tasks)
     return tomlkit.dumps(doc)
 
 

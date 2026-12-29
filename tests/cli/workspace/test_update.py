@@ -543,7 +543,12 @@ click = ">=8"
     assert all(f"--file {path}" in hint for hint in hints if hint.startswith("Run '"))
 
 
-def test_update_rejects_declaration_shadowed_on_every_target(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "targets", [("linux-64", "osx-arm64"), ("unix",)], ids=["platforms", "family"]
+)
+def test_update_rejects_declaration_shadowed_on_every_target(
+    tmp_path: Path, targets: tuple[str, ...]
+) -> None:
     path = tmp_path / "pixi.toml"
     path.write_text(
         """\
@@ -554,13 +559,10 @@ platforms = ["linux-64", "osx-arm64"]
 
 [dependencies]
 numpy = ">=1"
-
-[target.linux-64.dependencies]
-numpy = ">=2"
-
-[target.osx-arm64.dependencies]
-numpy = ">=2"
-""",
+"""
+        + "".join(
+            f'\n[target.{target}.dependencies]\nnumpy = ">=2"\n' for target in targets
+        ),
         encoding="utf-8",
     )
     before = path.read_bytes()

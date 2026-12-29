@@ -8,11 +8,30 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Changed
 
+- A task under `[target.<platform>.tasks]` now replaces the whole task on that
+  platform, as in pixi. It used to change only the fields it set. Repeat the
+  fields you want to keep. If `build` has `depends-on = ["clean"]`, replace
+  `build = "nmake"` with `build = { cmd = "nmake", depends-on = ["clean"] }`. To
+  change single fields and keep the rest, use `[tasks.build.target.win-64]`,
+  which pixi doesn't accept.
 - A list under `[target.<platform>.tasks]` now names the tasks to run on that
-  platform, as it does under `[tasks]` and in pixi. It replaces the whole task
-  there. These lists used to run as commands, so put any command written as a
-  list in a table: replace `build = ["nmake", "all"]` with
-  `build = { cmd = ["nmake", "all"] }`.
+  platform, as it does under `[tasks]` and in pixi. It used to run as a command.
+  Put any command written as a list in a table: replace
+  `build = ["nmake", "all"]` with `build = { cmd = ["nmake", "all"] }`.
+- Target tables now apply to the same platforms as in pixi. Besides a platform
+  name or subdir, a target can be a family (`unix`, `linux`, `osx`, `macos` or
+  `win`) or a pattern such as `"linux-*"`. Such tables used to be ignored. If
+  your manifest has some with dependencies, run `conda workspace lock` after
+  upgrading.
+- If several target tables match a platform, the last one in the manifest now
+  wins, as in pixi. A table for a named platform used to win over one for its
+  subdir wherever it stood. To keep that, put `[target.linux-64-cuda]` after
+  `[target.linux-64]`.
+- A task that is only defined under `[target.<platform>.tasks]` now fails on
+  other platforms, as in pixi, and `conda task list` leaves it out there. It used
+  to run everywhere. To keep running it everywhere, define it under `[tasks]`. If
+  other tasks depend on it and it has nothing to do elsewhere, add something like
+  `setup = "echo Nothing to set up"` under `[tasks]`.
 - Task dependencies now run in the order `depends-on` lists them. They used to
   run alphabetically, so `depends-on = ["test", "lint"]` ran `lint` first. To
   keep that order, write `depends-on = ["lint", "test"]`. If `test` needs `lint`
@@ -41,6 +60,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
   with only a list command was written as a quoted string, which failed to run.
   In files exported earlier, replace values like `"['ruff', 'check']"` with
   `{ cmd = ["ruff", "check"] }`, or export them again.
+- Keep platform-specific tasks in `conda workspace import`. Tasks under
+  `[target.<platform>.tasks]` were left out of the new `conda.toml`. If you
+  imported a manifest earlier, import it again or copy those tasks over.
 - Leave dependencies out of `conda task run --dry-run --skip-deps`. They were
   listed as "Would run", although `--skip-deps` skips them.
 

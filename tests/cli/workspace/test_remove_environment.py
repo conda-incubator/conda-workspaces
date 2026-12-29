@@ -281,13 +281,26 @@ depends-on = [{task = "prepare", environment = "test"}]
     assert not removal_workspace.with_name("conda.lock").exists()
 
 
+@pytest.mark.parametrize(
+    ("header", "label"),
+    [
+        ("[tasks.check]", "Task 'check'"),
+        (
+            '[tasks]\ncheck = "pytest"\n\n[target.linux-64.tasks.check]',
+            "Task 'check' target 'linux-64'",
+        ),
+    ],
+    ids=["task", "target"],
+)
 def test_remove_all_rejects_reference_from_separate_task_manifest(
     removal_workspace: Path,
+    header: str,
+    label: str,
 ) -> None:
     task_manifest = removal_workspace.with_name("conda.toml")
     task_manifest.write_text(
-        """\
-[tasks.check]
+        f"""\
+{header}
 cmd = "pytest"
 default-environment = "test"
 """,
@@ -309,7 +322,7 @@ default-environment = "test"
             )
         )
 
-    assert caught.value.hints == ["Task 'check' sets default-environment to 'test'."]
+    assert caught.value.hints == [f"{label} sets default-environment to 'test'."]
     assert removal_workspace.read_bytes() == workspace_before
     assert task_manifest.read_bytes() == task_before
     assert not removal_workspace.with_name("conda.lock").exists()
@@ -381,8 +394,9 @@ depends-on = [{task = "prepare", environment = "test"}]
             )
         )
 
-    assert any("Task 'check' depends-on entry 1" in hint for hint in caught.value.hints)
-    assert any("target 'linux-64'" in hint for hint in caught.value.hints)
+    assert caught.value.hints == [
+        "Task 'check' target 'linux-64' depends-on entry 1 selects environment 'test'."
+    ]
     assert removal_workspace.read_bytes() == before
     assert not removal_workspace.with_name("conda.lock").exists()
 

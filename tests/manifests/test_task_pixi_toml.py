@@ -56,6 +56,19 @@ def test_parse_target_only_task(tmp_project):
     assert "win-64" in tasks["special"].platforms
 
 
+def test_feature_target_wins_over_default_targets(tmp_project):
+    path = tmp_project / "pixi.toml"
+    path.write_text(
+        '[target.osx.tasks]\ngo = "osx"\n[target.unix.tasks]\ngo = "unix"\n'
+        '[feature.dev.target.osx.tasks]\ngo = "feature"\n'
+    )
+
+    go = PixiTomlParser().parse_tasks(path)["go"]
+
+    assert go.resolve_for_platform("osx-64").cmd == "feature"
+    assert go.resolve_for_platform("linux-64").cmd == "unix"
+
+
 def test_parse_invalid_toml(tmp_project):
     path = tmp_project / "pixi.toml"
     path.write_text("[broken\n")

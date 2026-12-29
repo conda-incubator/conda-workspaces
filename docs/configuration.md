@@ -413,7 +413,7 @@ colorama = ">=0.4"
 | `outputs` | `list[string]` | Glob patterns for cache outputs. |
 | `clean-env` | `bool` | Run with minimal environment variables. |
 | `default-environment` | `string` | Conda environment to activate by default. |
-| `target` | `dict` | Per-platform overrides (keys are platform strings). |
+| `target` | `dict` | Fields to change on one platform (keys are platform strings). The other fields keep their values. |
 
 ## Task argument definitions
 

@@ -20,6 +20,7 @@ from ...exceptions import (
 )
 from ...graph import resolve_execution_order
 from ...manifests import detect_and_parse_tasks
+from ...models import Environment
 from ...runner import SubprocessShell
 from ...template import render, render_command, render_list
 from .. import status
@@ -70,6 +71,32 @@ def _env_prefix_or_none(
     return ctx.env_prefix(env_name)
 
 
+def resolve_tasks_for_host(
+    args: argparse.Namespace, tasks: dict[str, Task]
+) -> dict[str, Task]:
+    """Resolve *tasks* for the platform the selected environment uses here.
+
+    Shared by ``conda task run`` and ``conda task list``. A workspace can give
+    this machine's subdir another name, which target tables can refer to.
+    """
+    platform = subdir = context.subdir
+    try:
+        from ...manifests import detect_and_parse
+        from ...resolver import resolve_environment
+
+        _, config = detect_and_parse(getattr(args, "file", None))
+        environment = getattr(args, "environment", None) or Environment.DEFAULT_NAME
+        platform = resolve_environment(config, environment).resolve_platform_name(
+            subdir
+        )
+    except CondaWorkspacesError:
+        pass  # No workspace, or one without this platform: tasks still run.
+    return {
+        name: task.resolve_for_platform(subdir, platform)
+        for name, task in tasks.items()
+    }
+
+
 def execute_run(args: argparse.Namespace, *, console: Console | None = None) -> int:
     """Execute the ``conda task run`` subcommand."""
     if console is None:
@@ -81,8 +108,7 @@ def execute_run(args: argparse.Namespace, *, console: Console | None = None) -> 
     is_user_only = user_only_names == set(tasks)
     task_base_dir = Path.cwd() if is_user_only else task_file.parent
 
-    subdir = context.subdir
-    tasks = {name: t.resolve_for_platform(subdir) for name, t in tasks.items()}
+    tasks = resolve_tasks_for_host(args, tasks)
 
     target_name = args.task_name
     skip_deps = getattr(args, "skip_deps", False)
@@ -95,6 +121,13 @@ def execute_run(args: argparse.Namespace, *, console: Console | None = None) -> 
         tasks,
         skip_deps=skip_deps,
     )
+    for name in order:
+        if tasks[name].target_only:
+            targets = ", ".join(tasks[name].platforms or {})
+            raise CondaWorkspacesError(
+                f"Task '{name}' is not available on {context.subdir}.",
+                hints=[f"It is only defined for: {targets}"],
+            )
 
     dry_run = getattr(args, "dry_run", False)
     quiet = getattr(args, "quiet", False)
