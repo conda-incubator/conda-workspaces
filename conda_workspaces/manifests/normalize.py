@@ -99,7 +99,7 @@ def normalize_task(name: str, raw: str | list[Any] | dict[str, Any]) -> Task:
     clean_env = raw.get("clean-env", raw.get("clean_env", False))
     default_env = raw.get("default-environment", raw.get("default_environment"))
 
-    platforms: dict[str, TaskOverride] | None = None
+    platforms: dict[str, TaskOverride | Task] | None = None
     target_raw = raw.get("target")
     if target_raw and isinstance(target_raw, dict):
         platforms = {plat: normalize_override(ov) for plat, ov in target_raw.items()}
@@ -164,21 +164,17 @@ def parse_feature_tasks(data: dict[str, Any], tasks: dict[str, Task]) -> None:
 
 
 def _apply_target_overrides(target: dict[str, Any], tasks: dict[str, Task]) -> None:
-    """Apply ``[target.<platform>.tasks]`` overrides into *tasks*."""
+    """Apply ``[target.<platform>.tasks]`` overrides into *tasks*.
+
+    As in pixi, an entry replaces the whole task on its platform.
+    """
     for platform, platform_data in target.items():
         if not isinstance(platform_data, dict):
             continue
         platform_tasks = platform_data.get("tasks", {})
         for name, defn in platform_tasks.items():
-            override = normalize_override(
-                defn if isinstance(defn, dict) else {"cmd": defn}
-            )
-            if name in tasks:
-                existing = tasks[name]
-                if existing.platforms is None:
-                    existing.platforms = {}
-                existing.platforms[platform] = override
-            else:
-                task = normalize_task(name, defn)
-                task.platforms = {platform: override}
-                tasks[name] = task
+            task = tasks.setdefault(name, Task(name=name, target_only=True))
+            overrides = task.platforms = task.platforms or {}
+            # Put it last, so a feature's table wins over earlier ones.
+            overrides.pop(platform, None)
+            overrides[platform] = normalize_task(name, defn)

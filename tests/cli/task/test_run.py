@@ -5,13 +5,14 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from conda.base.context import Context
 from conda.utils import quote_for_shell
 
 import conda_workspaces.cli.task.run as run_mod
-from conda_workspaces.cli.task.run import _resolve_task_args, execute_run
+from conda_workspaces.cli.task.run import execute_run
 from conda_workspaces.context import WorkspaceContext
 from conda_workspaces.exceptions import (
     CondaWorkspacesError,
@@ -20,7 +21,6 @@ from conda_workspaces.exceptions import (
     TaskExecutionError,
     WorkspaceParseError,
 )
-from conda_workspaces.models import Task, TaskArg, TaskDependency
 
 
 def _run_args(
@@ -99,29 +99,26 @@ def env_prefix_stub(monkeypatch):
     return prefixes
 
 
-@pytest.mark.parametrize(
-    ("args_def", "cli_args", "expected"),
-    [
-        ([], [], {}),
-        ([TaskArg(name="path", default="tests/")], [], {"path": "tests/"}),
-        ([TaskArg(name="path", default="tests/")], ["src/"], {"path": "src/"}),
-        (
-            [TaskArg(name="a"), TaskArg(name="b", default="y")],
-            ["x"],
-            {"a": "x", "b": "y"},
-        ),
-    ],
-    ids=["no-args", "default", "override", "mixed"],
-)
-def test_resolve_task_args(args_def, cli_args, expected):
-    task = Task(name="t", cmd="echo", args=args_def)
-    assert _resolve_task_args(task, cli_args) == expected
+@pytest.fixture
+def linux_host(monkeypatch):
+    """Run as if on linux-64, whatever machine runs the tests."""
+    monkeypatch.setattr(Context, "subdir", "linux-64")
 
 
-def test_resolve_task_args_missing_required():
-    task = Task(name="t", cmd="echo", args=[TaskArg(name="path")])
-    with pytest.raises(CondaWorkspacesError, match="Missing required argument"):
-        _resolve_task_args(task, [])
+@pytest.fixture
+def dry_run_tree(tmp_path):
+    """Return a function that dry-runs a task and gives its node in the tree."""
+
+    def run(manifest, task_name, **overrides):
+        task_file = tmp_path / "conda.toml"
+        task_file.write_text(manifest)
+        printed = []
+        console = SimpleNamespace(print=printed.append)
+        args = _run_args(task_file, task_name=task_name, dry_run=True, **overrides)
+        assert execute_run(args, console=console) == 0
+        return printed[0].children[0]
+
+    return run
 
 
 def test_execute_run_dry_run_single(tmp_path, capsys):
@@ -153,25 +150,15 @@ def test_execute_run_dry_run_with_deps(tmp_path, capsys):
 
 
 @pytest.mark.parametrize("shape", ["shared-descendants", "deep-chain"])
-def test_dry_run_tree_bounds_dependency_expansion(shape: str) -> None:
-    count = 16 if shape == "shared-descendants" else 1200
-    tasks = {
-        str(index): Task(
-            name=str(index),
-            cmd="echo safe",
-            depends_on=[
-                TaskDependency(task=str(dependency))
-                for dependency in range(
-                    max(0, index - (2 if shape == "shared-descendants" else 1)), index
-                )
-            ],
-        )
+def test_dry_run_tree_bounds_dependency_expansion(dry_run_tree, shape):
+    count, width = (16, 2) if shape == "shared-descendants" else (1200, 1)
+    manifest = "".join(
+        f"[tasks.t{index}]\ncmd = 'echo safe'\n"
+        f"depends-on = {[f't{i}' for i in range(max(0, index - width), index)]}\n"
         for index in range(count)
-    }
+    )
 
-    tree = run_mod._build_dry_run_tree(str(count - 1), tasks, {})
-
-    nodes = [tree]
+    nodes = [dry_run_tree(manifest, f"t{count - 1}")]
     expanded = []
     for node in nodes:
         nodes.extend(node.children)
@@ -184,18 +171,24 @@ def test_dry_run_tree_bounds_dependency_expansion(shape: str) -> None:
         assert any("already shown" in node.label for node in nodes)
 
 
-def test_dry_run_tree_shows_shared_command_detail_once() -> None:
+def test_dry_run_tree_shows_shared_command_detail_once(dry_run_tree):
     command = "echo " + "large-command-" * 4096
-    tasks = {
-        "root": Task(name="root", depends_on=[TaskDependency(task="leaf")] * 32),
-        "leaf": Task(name="leaf", cmd=command),
-    }
+    root = dry_run_tree(
+        f"[tasks]\nleaf = '{command}'\nroot = {['leaf'] * 32}\n", "root"
+    )
 
-    tree = run_mod._build_dry_run_tree("root", tasks, {"leaf": command})
+    assert len(root.children) == 32
+    assert all("leaf" in child.label for child in root.children)
+    assert sum(command in child.label for child in root.children) == 1
 
-    assert len(tree.children) == 32
-    assert all("leaf" in child.label for child in tree.children)
-    assert sum(command in child.label for child in tree.children) == 1
+
+@pytest.mark.parametrize(
+    ("skip_deps", "expected"), [(False, 1), (True, 0)], ids=["with-deps", "skip-deps"]
+)
+def test_dry_run_tree_shows_only_tasks_that_run(dry_run_tree, skip_deps, expected):
+    manifest = "[tasks]\nlint = 'ruff check'\ncheck = ['lint']\n"
+    root = dry_run_tree(manifest, "check", skip_deps=skip_deps)
+    assert len(root.children) == expected
 
 
 def test_execute_run_dry_run_alias(tmp_path, capsys):
@@ -245,6 +238,60 @@ def test_execute_run_alias_quiet(tmp_path, capsys, fake_shell):
     assert capsys.readouterr().out == ""
 
 
+@pytest.mark.parametrize(
+    ("target", "environment", "expected"),
+    [
+        ("unix", None, "override"),
+        ("linux-*", None, "override"),
+        ("win", None, "base"),
+        ("gpu", None, "base"),
+        ("gpu", "cuda", "override"),
+        ("g*", "cuda", "override"),
+    ],
+)
+def test_execute_run_applies_targets_for_environment_platform(
+    workspace_task_file,
+    fake_shell,
+    env_prefix_stub,
+    linux_host,
+    tmp_path,
+    target,
+    environment,
+    expected,
+):
+    """Targets are matched with the platform that the environment uses here."""
+    env_prefix_stub["cuda"] = tmp_path
+    workspace_task_file.write_text(
+        '[workspace]\nname = "test"\nchannels = ["conda-forge"]\n'
+        'platforms = ["linux-64", { name = "gpu", platform = "linux-64" }]\n\n'
+        '[feature.cuda]\nplatforms = ["gpu"]\n\n[environments]\ncuda = ["cuda"]\n\n'
+        f'[tasks]\ngreet = "base"\n\n[target."{target}".tasks]\ngreet = "override"\n'
+    )
+
+    assert execute_run(_run_args(workspace_task_file, environment=environment)) == 0
+    assert [call[0] for call in fake_shell.calls] == [expected]
+
+
+@pytest.mark.parametrize("task_name", ["setup", "build"], ids=["named", "dependency"])
+def test_execute_run_rejects_task_for_other_platforms(
+    tmp_path, fake_shell, linux_host, task_name
+):
+    task_file = tmp_path / "conda.toml"
+    task_file.write_text(
+        '[tasks]\nbuild = { cmd = "make", depends-on = ["setup"] }\n\n'
+        '[target.osx.tasks]\nsetup = "brew bundle"\n\n'
+        '[target.win-64.tasks]\nsetup = "nmake setup"\n'
+    )
+
+    with pytest.raises(
+        CondaWorkspacesError, match="'setup' is not available on linux-64"
+    ) as exc_info:
+        execute_run(_run_args(task_file, task_name=task_name))
+
+    assert exc_info.value.hints == ["It is only defined for: osx, win-64"]
+    assert fake_shell.calls == []
+
+
 def test_execute_run_target_alias_default_env(
     workspace_task_file,
     fake_shell,
@@ -264,8 +311,8 @@ def test_execute_run_target_alias_default_env(
 
     assert execute_run(_run_args(workspace_task_file, task_name="check")) == 0
     assert [(call[0], call[3]) for call in fake_shell.calls] == [
-        ("echo lint", selected_prefix),
         ("echo setup", selected_prefix),
+        ("echo lint", selected_prefix),
     ]
 
 
@@ -448,6 +495,95 @@ def test_execute_run_shell_task_keeps_arguments_in_environment(
         assert not fake_shell.calls
     else:
         assert fake_shell.calls[0][:2] == ("python read_value.py", {"VALUE": payload})
+
+
+@pytest.mark.parametrize("dry_run", [False, True], ids=["execute", "dry-run"])
+@pytest.mark.parametrize(
+    ("middle", "outer", "expected"),
+    [
+        ("", '"greet"', "world"),
+        ('{ task = "greet", args = ["there"] }', '"middle"', "there"),
+        (
+            '{ task = "greet", args = ["{{ who }}"] }',
+            '{ task = "middle", args = ["you"] }',
+            "you",
+        ),
+        ('{ task = "greet", args = ["there"] }', '"greet", "middle"', "there"),
+        ('"greet"', '{ task = "greet", args = ["there"] }, "middle"', "there"),
+    ],
+    ids=["default", "transitive", "forwarded", "only-middle", "only-target"],
+)
+def test_execute_run_resolves_dependency_arguments(
+    tmp_path, fake_shell, rich_console, middle, outer, expected, dry_run
+):
+    """A dependency gets the arguments any dependent passes, else its defaults."""
+    task_file = tmp_path / "conda.toml"
+    task_file.write_text(
+        '[tasks.greet]\ncmd = ["echo", "hello", "{{ name }}"]\n'
+        'args = [{ arg = "name", default = "world" }]\n\n'
+        f"[tasks.middle]\ndepends-on = [{middle}]\n"
+        'args = [{ arg = "who", default = "nobody" }]\n\n'
+        f"[tasks.outer]\ndepends-on = [{outer}]\n"
+    )
+
+    result = execute_run(
+        _run_args(task_file, task_name="outer", dry_run=dry_run), console=rich_console
+    )
+
+    assert result == 0
+    if dry_run:
+        assert f"echo hello {expected}" in rich_console.file.getvalue()
+    else:
+        assert [call[0] for call in fake_shell.calls] == [["echo", "hello", expected]]
+
+
+@pytest.mark.parametrize("dry_run", [False, True], ids=["execute", "dry-run"])
+@pytest.mark.parametrize(
+    ("argument", "dependencies", "message"),
+    [
+        ('"name"', '"greet"', "Missing required argument 'name' for task 'greet'"),
+        (
+            '{ arg = "name", choices = ["you"] }',
+            '{ task = "greet", args = ["there"] }',
+            "Invalid value 'there' for argument 'name' in task 'greet'",
+        ),
+        (
+            '"name"',
+            '{ task = "greet", args = ["there"] }, { task = "greet", args = ["you"] }',
+            "Task 'greet' is selected with conflicting arguments",
+        ),
+    ],
+    ids=["missing", "invalid-choice", "conflicting"],
+)
+def test_execute_run_rejects_dependency_arguments(
+    tmp_path, fake_shell, argument, dependencies, message, dry_run
+):
+    """Bad dependency arguments are reported before any task runs."""
+    task_file = tmp_path / "conda.toml"
+    task_file.write_text(
+        '[tasks]\nfirst = "echo first"\n\n'
+        '[tasks.greet]\ncmd = ["echo", "hello", "{{ name }}"]\n'
+        f"args = [{argument}]\n\n"
+        f'[tasks.outer]\ndepends-on = ["first", {dependencies}]\n'
+    )
+
+    with pytest.raises(CondaWorkspacesError, match=message):
+        execute_run(_run_args(task_file, task_name="outer", dry_run=dry_run))
+
+    assert fake_shell.calls == []
+
+
+def test_execute_run_skip_deps_ignores_dependency_arguments(tmp_path, fake_shell):
+    """Arguments passed to a skipped dependency are not checked."""
+    task_file = tmp_path / "conda.toml"
+    task_file.write_text(
+        '[tasks.setup]\ncmd = ["echo", "{{ a }}", "{{ b }}"]\nargs = ["a", "b"]\n\n'
+        '[tasks.greet]\ncmd = "echo hello"\n'
+        'depends-on = [{ task = "setup", args = ["only a"] }]\n'
+    )
+
+    assert execute_run(_run_args(task_file, skip_deps=True)) == 0
+    assert [call[0] for call in fake_shell.calls] == ["echo hello"]
 
 
 def test_execute_run_single_zero_chrome(tmp_path, capsys, fake_shell):

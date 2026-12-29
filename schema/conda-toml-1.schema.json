@@ -471,7 +471,7 @@
     },
     "targets": {
       "type": "object",
-      "description": "Per-platform dependency overrides keyed by platform name.",
+      "description": "Per-platform dependency overrides. If several match, the last one wins.",
       "propertyNames": {
         "$ref": "#/$defs/platformName"
       },
@@ -481,7 +481,7 @@
     },
     "environmentTargets": {
       "type": "object",
-      "description": "Per-platform private environment dependencies keyed by platform name.",
+      "description": "Per-platform private environment dependencies. If several match, the last one wins.",
       "propertyNames": {
         "$ref": "#/$defs/platformName"
       },
@@ -514,7 +514,7 @@
         },
         "tasks": {
           "$ref": "#/$defs/tasks",
-          "description": "Platform-specific task overrides."
+          "description": "Tasks that replace the ones with the same name on this platform."
         }
       },
       "additionalProperties": false
@@ -598,7 +598,7 @@
       "additionalProperties": false
     },
     "task": {
-      "description": "A task definition: either a command string/array or a task table.",
+      "description": "A task definition: a command string, a list of dependencies, or a task table.",
       "oneOf": [
         {
           "type": "string",
@@ -606,8 +606,8 @@
         },
         {
           "type": "array",
-          "description": "Argv-style command (no shell).",
-          "items": { "type": "string" }
+          "description": "Shorthand for a task with only 'depends-on'.",
+          "items": { "$ref": "#/$defs/taskDep" }
         },
         {
           "type": "object",
@@ -660,21 +660,60 @@
             "default-environment": {
               "type": "string",
               "description": "Conda environment to activate by default for this task."
+            },
+            "target": {
+              "type": "object",
+              "description": "Fields of this task to change on one platform, keyed by platform name.",
+              "propertyNames": { "$ref": "#/$defs/platformName" },
+              "additionalProperties": { "$ref": "#/$defs/taskOverride" }
             }
           },
           "additionalProperties": false
         }
       ]
     },
-    "taskArg": {
+    "taskOverride": {
       "type": "object",
-      "description": "A named task argument with an optional default.",
+      "description": "Task fields to replace on one platform.",
       "properties": {
-        "arg": { "type": "string", "description": "Argument name." },
-        "default": { "type": "string", "description": "Default value." }
+        "cmd": {
+          "oneOf": [
+            { "type": "string" },
+            { "type": "array", "items": { "type": "string" } }
+          ]
+        },
+        "args": { "type": "array", "items": { "$ref": "#/$defs/taskArg" } },
+        "depends-on": { "type": "array", "items": { "$ref": "#/$defs/taskDep" } },
+        "cwd": { "type": "string" },
+        "env": { "type": "object", "additionalProperties": { "type": "string" } },
+        "inputs": { "type": "array", "items": { "type": "string" } },
+        "outputs": { "type": "array", "items": { "type": "string" } },
+        "clean-env": { "type": "boolean" }
       },
-      "required": ["arg"],
       "additionalProperties": false
+    },
+    "taskArg": {
+      "description": "A named task argument: either the name of a required argument or an inline table.",
+      "oneOf": [
+        {
+          "type": "string",
+          "description": "Name of a required argument."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "arg": { "type": "string", "description": "Argument name." },
+            "default": { "type": "string", "description": "Default value.  Without one, the argument is required." },
+            "choices": {
+              "type": "array",
+              "description": "Values the argument accepts.",
+              "items": { "type": "string" }
+            }
+          },
+          "required": ["arg"],
+          "additionalProperties": false
+        }
+      ]
     },
     "taskDep": {
       "description": "A task dependency: either a task name or an inline table.",
@@ -689,8 +728,20 @@
             "task": { "type": "string", "description": "Name of another task." },
             "args": {
               "type": "array",
-              "description": "Positional argument values for the named task.",
-              "items": { "type": "string" }
+              "description": "Argument values for the named task, by position or by name.",
+              "items": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "description": "Value for the argument at this position."
+                  },
+                  {
+                    "type": "object",
+                    "description": "Values keyed by argument name.",
+                    "additionalProperties": { "type": "string" }
+                  }
+                ]
+              }
             },
             "environment": {
               "type": "string",

@@ -269,18 +269,15 @@ def _environment_details(
                 "dependencies": {},
                 "pypi-dependencies": {},
             }
-            for location in DependencyLocation.precedence(
-                config,
-                environment,
-                platform,
-            ):
-                table = location.find_table(source)
-                if table is None:
-                    continue
-                for dependency_key, winners in locations.items():
-                    winners.update(
-                        dict.fromkeys(table.get(dependency_key, {}), location)
-                    )
+            for dependency_key, winners in locations.items():
+                for location in DependencyLocation.precedence(
+                    config, environment, platform, dependency_key
+                ):
+                    table = location.find_table(source)
+                    if table is not None:
+                        winners.update(
+                            dict.fromkeys(table.get(dependency_key, {}), location)
+                        )
             resolutions.append(
                 {
                     "platform": platform,

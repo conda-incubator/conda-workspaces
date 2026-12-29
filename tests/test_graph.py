@@ -50,6 +50,27 @@ def test_diamond_dependency():
     assert order.index("a") < order.index("c")
 
 
+@pytest.mark.parametrize(
+    ("dependencies", "expected"),
+    [
+        ({"all": ["c", "a", "b"]}, ["c", "a", "b", "all"]),
+        ({"all": ["c", "b"], "b": ["a"]}, ["c", "a", "b", "all"]),
+        ({"all": ["c", "b"], "c": ["d"], "b": ["d", "a"]}, ["d", "c", "a", "b", "all"]),
+    ],
+    ids=["listed", "nested", "shared"],
+)
+def test_dependencies_run_in_listed_order(dependencies, expected):
+    tasks = {
+        name: Task(
+            name=name,
+            cmd=name,
+            depends_on=[TaskDependency(task=d) for d in dependencies.get(name, [])],
+        )
+        for name in sorted(expected)
+    }
+    assert resolve_execution_order("all", tasks) == expected
+
+
 def test_skip_unrelated_tasks(task_with_deps):
     tasks = {
         **task_with_deps,
@@ -142,6 +163,16 @@ def test_task_not_found(target, tasks):
 def test_cycle_detection(tasks):
     with pytest.raises(CyclicDependencyError):
         resolve_execution_order("a", tasks)
+
+
+def test_cycle_error_leaves_out_tasks_before_the_cycle():
+    tasks = {
+        "all": Task(name="all", depends_on=[TaskDependency(task="a")]),
+        "a": Task(name="a", cmd="a", depends_on=[TaskDependency(task="b")]),
+        "b": Task(name="b", cmd="b", depends_on=[TaskDependency(task="a")]),
+    }
+    with pytest.raises(CyclicDependencyError, match="detected: a -> b -> a"):
+        resolve_execution_order("all", tasks)
 
 
 def test_alias_in_order():

@@ -16,6 +16,7 @@ from __future__ import annotations
 import re
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field, fields, replace
+from fnmatch import fnmatchcase
 from functools import lru_cache
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, ClassVar
@@ -26,7 +27,6 @@ from packaging.utils import canonicalize_name
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
-    from typing import Any
 
     from packaging.requirements import Requirement
 
@@ -47,6 +47,32 @@ from .exceptions import (
 from .paths import is_path_segment, portable_path_key
 
 _URL_CANDIDATE_TERMINATORS = frozenset("'\"<>")
+
+TARGET_FAMILIES = {
+    "unix": ("linux", "osx", "freebsd", "emscripten"),
+    "linux": ("linux",),
+    "osx": ("osx",),
+    "macos": ("osx",),
+    "win": ("win",),
+}
+
+
+def matching_targets(targets: Iterable[str], platform: str, subdir: str) -> list[str]:
+    """Return the *targets* that apply to *platform*, in their given order.
+
+    As in pixi, a target is a platform name, a subdir, a family such as
+    ``unix``, or a pattern for platform names such as ``linux-*``, and the
+    last match wins. Dependencies and tasks share this rule, so it is not a
+    method of either model.
+    """
+    system = subdir.partition("-")[0]
+    return [
+        target
+        for target in targets
+        if target in (platform, subdir)
+        or system in TARGET_FAMILIES.get(target, ())
+        or ("*" in target and fnmatchcase(platform, target))
+    ]
 
 
 def _url_candidate_spans(value: str) -> Iterator[tuple[int, int]]:
@@ -901,7 +927,6 @@ class WorkspaceConfig:
         Resolution and lockfile status share this accounting so that checking
         an existing lockfile cannot bypass the feature-merge work limit.
         """
-        target_keys = self.target_platform_keys(platform)
         items = (
             1
             + len(self.channels)
@@ -910,9 +935,7 @@ class WorkspaceConfig:
             + len(environment.conda_dependencies)
             + len(environment.pypi_dependencies)
         )
-        for key in target_keys:
-            items += len(environment.target_conda_dependencies.get(key, {}))
-            items += len(environment.target_pypi_dependencies.get(key, {}))
+        items += self.target_work_items(environment, platform)
         if platform is not None:
             items += len(self.platform_system_requirements.get(platform, {}))
         for feature in self.resolve_features(environment):
@@ -927,9 +950,20 @@ class WorkspaceConfig:
                 + len(feature.activation_scripts)
                 + len(feature.activation_env)
             )
-            for key in target_keys:
-                items += len(feature.target_conda_dependencies.get(key, {}))
-                items += len(feature.target_pypi_dependencies.get(key, {}))
+            items += self.target_work_items(feature, platform)
+        return items
+
+    def target_work_items(
+        self, owner: Feature | Environment, platform: str | None
+    ) -> int:
+        """Count *owner*'s target tables, plus the entries that *platform* merges."""
+        if platform is None:
+            return 0
+        items = 0
+        for tables in (owner.target_conda_dependencies, owner.target_pypi_dependencies):
+            items += len(tables)
+            for key in self.target_platform_keys(platform, tables):
+                items += len(tables[key])
         return items
 
     def merged_conda_dependencies(
@@ -943,16 +977,15 @@ class WorkspaceConfig:
         target-specific dependencies are also merged in.
         """
         merged: dict[str, MatchSpec] = {}
-        platform_keys = self.target_platform_keys(platform)
         for feature in self.resolve_features(environment):
             merged.update(feature.conda_dependencies)
-            for key in platform_keys:
-                if key in feature.target_conda_dependencies:
-                    merged.update(feature.target_conda_dependencies[key])
+            targets = feature.target_conda_dependencies
+            for key in self.target_platform_keys(platform, targets):
+                merged.update(targets[key])
         merged.update(environment.conda_dependencies)
-        for key in platform_keys:
-            if key in environment.target_conda_dependencies:
-                merged.update(environment.target_conda_dependencies[key])
+        targets = environment.target_conda_dependencies
+        for key in self.target_platform_keys(platform, targets):
+            merged.update(targets[key])
         return merged
 
     def merged_pypi_dependencies(
@@ -968,16 +1001,15 @@ class WorkspaceConfig:
         with a source or a condition on the Python version.
         """
         merged: dict[str, PyPIDependency] = {}
-        platform_keys = self.target_platform_keys(platform)
         for feature in self.resolve_features(environment):
             merged.update(feature.pypi_dependencies)
-            for key in platform_keys:
-                if key in feature.target_pypi_dependencies:
-                    merged.update(feature.target_pypi_dependencies[key])
+            targets = feature.target_pypi_dependencies
+            for key in self.target_platform_keys(platform, targets):
+                merged.update(targets[key])
         merged.update(environment.pypi_dependencies)
-        for key in platform_keys:
-            if key in environment.target_pypi_dependencies:
-                merged.update(environment.target_pypi_dependencies[key])
+        targets = environment.target_pypi_dependencies
+        for key in self.target_platform_keys(platform, targets):
+            merged.update(targets[key])
         requirements = [
             requirement
             for feature in self.resolve_features(environment)
@@ -1063,12 +1095,27 @@ class WorkspaceConfig:
             if not targets and all(row == first for row in rows.values()):
                 own |= first
             else:
+                # A platform with a conda table keeps its place in the file.
+                conda_targets = dict.fromkeys(environment.target_conda_dependencies, {})
+                targets = conda_targets | targets
                 for platform, row in rows.items():
                     if row:
                         targets[platform] = targets.get(platform, {}) | row
             config.environments[name] = replace(
                 environment, pypi_dependencies=own, target_pypi_dependencies=targets
             )
+            for platform in self.platforms:
+                wanted = self.merged_pypi_dependencies(environment, platform)
+                listed = config.merged_pypi_dependencies(
+                    config.environments[name], platform
+                )
+                for dependency in wanted.values():
+                    if dependency not in listed.values():
+                        raise CondaWorkspacesError(
+                            f"Environment '{name}' lists '{dependency.name}' for"
+                            f" overlapping targets, so conda.toml cannot hold its"
+                            f" limits for {platform}. List it for one target only."
+                        )
         return config
 
     def merged_system_requirements(
@@ -1084,14 +1131,13 @@ class WorkspaceConfig:
             merged.update(self.platform_system_requirements[platform])
         return merged
 
-    def target_platform_keys(self, platform: str | None) -> tuple[str, ...]:
-        """Return target table keys that apply to *platform* in merge order."""
+    def target_platform_keys(
+        self, platform: str | None, targets: Iterable[str]
+    ) -> list[str]:
+        """Return the *targets* that apply to *platform* in merge order."""
         if platform is None:
-            return ()
-        subdir = self.platform_subdir(platform)
-        if subdir == platform:
-            return (platform,)
-        return (subdir, platform)
+            return []
+        return matching_targets(targets, platform, self.platform_subdir(platform))
 
     def platforms_for_toml(self) -> list[str | dict[str, str]]:
         """Return platforms in a TOML shape compatible with Pixi."""
@@ -1208,7 +1254,9 @@ class Task:
     outputs: list[str] = field(default_factory=list)
     clean_env: bool = False
     default_environment: str | None = None
-    platforms: dict[str, TaskOverride] | None = None
+    platforms: dict[str, TaskOverride | Task] | None = None
+    # Defined only in target tables. An empty task is valid, so it needs a flag.
+    target_only: bool = False
 
     @property
     def is_alias(self) -> bool:
@@ -1220,26 +1268,48 @@ class Task:
         """Hidden tasks (prefixed with ``_``) are omitted from listings."""
         return self.name.startswith("_")
 
-    def resolve_for_platform(self, subdir: str) -> Task:
-        """Return a copy of this task with platform overrides merged in.
+    def resolve_args(self, values: list[str | dict[str, str]]) -> dict[str, str]:
+        """Map *values*, given by position or by name, to this task's arguments.
 
-        *subdir* is a conda platform string such as ``linux-64`` or ``osx-arm64``.
-        If there is no matching override the task is returned unchanged.
+        Arguments without a value use their default.
         """
-        if not self.platforms or subdir not in self.platforms:
-            return self
+        result: dict[str, str] = {}
+        for i, value in enumerate(values):
+            if isinstance(value, dict):
+                result.update(value)
+            elif i < len(self.args):
+                result[self.args[i].name] = value
+        for arg in self.args:
+            if arg.name not in result:
+                if arg.default is None:
+                    raise CondaWorkspacesError(
+                        f"Missing required argument '{arg.name}' for task '{self.name}'"
+                    )
+                result[arg.name] = arg.default
+            elif arg.choices and result[arg.name] not in arg.choices:
+                raise CondaWorkspacesError(
+                    f"Invalid value '{result[arg.name]}' for argument '{arg.name}' "
+                    f"in task '{self.name}'. Choices: {', '.join(arg.choices)}"
+                )
+        return result
 
-        override = self.platforms[subdir]
-        kwargs: dict[str, Any] = {}
-        for f in fields(self):
-            if f.name in ("name", "platforms", "description", "default_environment"):
-                kwargs[f.name] = getattr(self, f.name)
+    def resolve_for_platform(self, subdir: str, platform: str | None = None) -> Task:
+        """Return this task with every matching platform override applied.
+
+        *subdir* is a conda platform string such as ``linux-64`` or ``osx-arm64``,
+        *platform* the name the workspace gives it, if different.
+        If there is no matching override the task is returned unchanged.
+        An override that is itself a task replaces this one.
+        """
+        task = self
+        overrides = self.platforms or {}
+        for target in matching_targets(overrides, platform or subdir, subdir):
+            override = overrides[target]
+            if isinstance(override, Task):
+                task = override
                 continue
-            override_val = (
-                getattr(override, f.name, None) if hasattr(override, f.name) else None
+            values = {f.name: getattr(override, f.name) for f in fields(override)}
+            task = replace(
+                task, **{name: v for name, v in values.items() if v is not None}
             )
-            if override_val is not None:
-                kwargs[f.name] = override_val
-            else:
-                kwargs[f.name] = getattr(self, f.name)
-        return Task(**kwargs)
+        return task

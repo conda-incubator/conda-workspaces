@@ -425,7 +425,7 @@ colorama = ">=0.4"
 | `outputs` | `list[string]` | Glob patterns for cache outputs. |
 | `clean-env` | `bool` | Run with minimal environment variables. |
 | `default-environment` | `string` | Conda environment to activate by default. |
-| `target` | `dict` | Per-platform overrides (keys are platform strings). |
+| `target` | `dict` | Fields to change on one platform (keys are platform strings). The other fields keep their values. |
 
 ## Task argument definitions
 
@@ -434,9 +434,12 @@ colorama = ">=0.4"
 cmd = ["pytest", "{{ path }}", "{{ flags }}"]
 args = [
   { arg = "path", default = "tests/" },
-  { arg = "flags", default = "-v" },
+  { arg = "flags", default = "-v", choices = ["-v", "-q"] },
 ]
 ```
+
+An argument accepts any value unless `choices` lists the allowed ones. Without
+a `default` it is required, and its name alone is enough: `args = ["path"]`.
 
 ## Task dependency definitions
 
@@ -455,6 +458,12 @@ depends-on = [
   { task = "test", args = ["tests/unit/"] },
 ]
 ```
+
+To pass a value by name, use a table: `args = [{ flags = "-q" }]`.
+
+Arguments left out of `args` use their defaults. A task runs once per
+`conda task run`, so entries that pass it different arguments are an error. An
+entry without `args` accepts the arguments another entry passes.
 
 With environment:
 

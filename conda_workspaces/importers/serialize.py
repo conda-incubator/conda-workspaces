@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, cast
 
 import tomlkit
 
-from ..manifests.toml import CondaTomlParser, WorkspaceDependencyResolver
+from ..manifests.toml import WorkspaceDependencyResolver, add_tasks, target_coverage
 from ..models import (
     Feature,
     PyPIDependency,
@@ -20,6 +20,7 @@ from ..models import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
     from typing import Any
 
     from conda.models.channel import Channel
@@ -105,7 +106,8 @@ def config_to_toml(
         default_feature.target_conda_dependencies
         or default_feature.target_pypi_dependencies
     ):
-        _add_target_overrides(doc, default_feature, source)
+        targets = [t for task in (tasks or {}).values() for t in task.platforms or {}]
+        _add_target_overrides(doc, default_feature, source, task_targets=targets)
 
     for feat_name, feature in config.features.items():
         if feature.is_default:
@@ -159,11 +161,7 @@ def config_to_toml(
         doc.add("environments", envs)
 
     if tasks:
-        parser = CondaTomlParser()
-        task_table = tomlkit.table()
-        for name, task in tasks.items():
-            task_table.add(name, parser.task_to_toml_inline(task))
-        doc.add("tasks", task_table)
+        add_tasks(doc, tasks)
 
     return doc
 
@@ -271,17 +269,34 @@ def _add_target_overrides(
     parent: tomlkit.TOMLDocument | Table,
     owner: Feature | Environment,
     source: dict[str, Any],
+    task_targets: Iterable[str] = (),
 ) -> None:
-    """Add lossless target dependency overrides for *owner*."""
+    """Add lossless target dependency overrides for *owner*.
+
+    *task_targets* get a place among them, for ``add_tasks`` to fill later.
+    """
     if "target" not in parent:
         parent.add("target", tomlkit.table(is_super_table=True))
     target = cast("Table", parent["target"])
 
-    platforms = sorted(
-        set(owner.target_conda_dependencies) | set(owner.target_pypi_dependencies)
-    )
+    # The last matching table wins, so keep the source order and put a feature's
+    # task targets before narrower ones. An empty super table is not written.
+    platforms = [
+        *dict.fromkeys(
+            [
+                *source.get("target", {}),
+                *owner.target_conda_dependencies,
+                *owner.target_pypi_dependencies,
+            ]
+        )
+    ]
+    added = [t for t in dict.fromkeys(task_targets) if t not in platforms]
+    for new in sorted(added, key=target_coverage, reverse=True):
+        size = target_coverage(new)
+        narrower = (i for i, t in enumerate(platforms) if target_coverage(t) < size)
+        platforms.insert(next(narrower, len(platforms)), new)
     for platform in platforms:
-        plat_tbl = tomlkit.table()
+        plat_tbl = tomlkit.table(is_super_table=True)
         target_source = source.get("target", {}).get(platform, {})
         if conda_dependencies := owner.target_conda_dependencies.get(platform):
             plat_tbl.add(

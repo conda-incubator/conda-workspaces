@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -19,6 +20,7 @@ from ...exceptions import (
 )
 from ...graph import resolve_execution_order
 from ...manifests import detect_and_parse_tasks
+from ...models import Environment
 from ...runner import SubprocessShell
 from ...template import render, render_command, render_list
 from .. import status
@@ -69,61 +71,33 @@ def _env_prefix_or_none(
     return ctx.env_prefix(env_name)
 
 
-def _resolve_task_args(task: Task, cli_args: list[str]) -> dict[str, str]:
-    """Map positional CLI arguments to named task arguments."""
-    result: dict[str, str] = {}
-    for i, task_arg in enumerate(task.args):
-        if i < len(cli_args):
-            value = cli_args[i]
-            if task_arg.choices and value not in task_arg.choices:
-                raise CondaWorkspacesError(
-                    f"Invalid value '{value}' for argument '{task_arg.name}' "
-                    f"in task '{task.name}'. "
-                    f"Choices: {', '.join(task_arg.choices)}"
-                )
-            result[task_arg.name] = value
-        elif task_arg.default is not None:
-            result[task_arg.name] = task_arg.default
-        else:
-            raise CondaWorkspacesError(
-                f"Missing required argument '{task_arg.name}' for task '{task.name}'"
-            )
-    return result
+def resolve_tasks_for_host(
+    args: argparse.Namespace, tasks: dict[str, Task]
+) -> dict[str, Task]:
+    """Resolve *tasks* for the platform the selected environment uses here.
 
+    Shared by ``conda task run`` and ``conda task list``. A workspace can give
+    this machine's subdir another name, which target tables can refer to.
+    Loading it is slow, so it is skipped when no task has a target table.
+    """
+    if not any(task.platforms for task in tasks.values()):
+        return tasks
+    platform = subdir = context.subdir
+    try:
+        from ...manifests import detect_and_parse
+        from ...resolver import resolve_environment
 
-def _build_dry_run_tree(
-    target_name: str,
-    tasks: dict[str, Task],
-    rendered_cmds: dict[str, str],
-) -> Tree:
-    """Build a Rich Tree, expanding each task's dependencies once."""
-
-    def _label(name: str, *, include_command: bool = True) -> str:
-        return status.message_label(
-            "Would run",
-            "task",
-            name,
-            detail=rendered_cmds.get(name) if include_command else None,
+        _, config = detect_and_parse(getattr(args, "file", None))
+        environment = getattr(args, "environment", None) or Environment.DEFAULT_NAME
+        platform = resolve_environment(config, environment).resolve_platform_name(
+            subdir
         )
-
-    tree = Tree(_label(target_name))
-    expanded = {target_name}
-    pending = [(tree, iter(tasks[target_name].depends_on))]
-    while pending:
-        parent, dependencies = pending[-1]
-        dependency = next(dependencies, None)
-        if dependency is None:
-            pending.pop()
-            continue
-        name = dependency.task
-        if name in expanded:
-            label = _label(name, include_command=False)
-            parent.add(f"{label} [dim](already shown)[/dim]")
-            continue
-        child = parent.add(_label(name))
-        expanded.add(name)
-        pending.append((child, iter(tasks[name].depends_on)))
-    return tree
+    except CondaWorkspacesError:
+        pass  # No workspace, or one without this platform: tasks still run.
+    return {
+        name: task.resolve_for_platform(subdir, platform)
+        for name, task in tasks.items()
+    }
 
 
 def execute_run(args: argparse.Namespace, *, console: Console | None = None) -> int:
@@ -137,8 +111,7 @@ def execute_run(args: argparse.Namespace, *, console: Console | None = None) -> 
     is_user_only = user_only_names == set(tasks)
     task_base_dir = Path.cwd() if is_user_only else task_file.parent
 
-    subdir = context.subdir
-    tasks = {name: t.resolve_for_platform(subdir) for name, t in tasks.items()}
+    tasks = resolve_tasks_for_host(args, tasks)
 
     target_name = args.task_name
     skip_deps = getattr(args, "skip_deps", False)
@@ -151,6 +124,13 @@ def execute_run(args: argparse.Namespace, *, console: Console | None = None) -> 
         tasks,
         skip_deps=skip_deps,
     )
+    for name in order:
+        if tasks[name].target_only:
+            targets = ", ".join(tasks[name].platforms or {})
+            raise CondaWorkspacesError(
+                f"Task '{name}' is not available on {context.subdir}.",
+                hints=[f"It is only defined for: {targets}"],
+            )
 
     dry_run = getattr(args, "dry_run", False)
     quiet = getattr(args, "quiet", False)
@@ -217,7 +197,34 @@ def execute_run(args: argparse.Namespace, *, console: Console | None = None) -> 
         for name, env_name in task_environments.items()
     }
 
-    task_args = _resolve_task_args(tasks[target_name], args.task_args)
+    task_args = {target_name: tasks[target_name].resolve_args(args.task_args)}
+    # Dependents come first, so a task's arguments are final before it passes any on.
+    for name in reversed(order):
+        if name not in task_args:
+            task_args[name] = tasks[name].resolve_args([])
+        for dependency in tasks[name].depends_on:
+            if dependency.task not in order or not dependency.args:
+                continue
+            render_value = partial(
+                render,
+                manifest_path=task_file,
+                task_args=task_args[name],
+                target_prefix=task_prefixes.get(dependency.task, conda_prefix),
+            )
+            passed = tasks[dependency.task].resolve_args(
+                [
+                    {key: render_value(value) for key, value in item.items()}
+                    if isinstance(item, dict)
+                    else render_value(item)
+                    for item in dependency.args
+                ]
+            )
+            selected = task_args.setdefault(dependency.task, passed)
+            if selected != passed:
+                raise CondaWorkspacesError(
+                    f"Task '{dependency.task}' is selected with conflicting "
+                    f"arguments {selected} and {passed}."
+                )
 
     if dry_run:
         return _execute_dry_run(
@@ -243,36 +250,7 @@ def execute_run(args: argparse.Namespace, *, console: Console | None = None) -> 
             continue
 
         task_prefix = task_prefixes.get(name, conda_prefix)
-
-        if name == target_name:
-            current_args = task_args
-        else:
-            dep_info = next(
-                (d for d in tasks[target_name].depends_on if d.task == name),
-                None,
-            )
-            current_args = {}
-            if dep_info and dep_info.args:
-                for i, da in enumerate(dep_info.args):
-                    if isinstance(da, dict):
-                        current_args.update(
-                            {
-                                key: render(
-                                    value,
-                                    manifest_path=task_file,
-                                    task_args=task_args,
-                                    target_prefix=task_prefix,
-                                )
-                                for key, value in da.items()
-                            }
-                        )
-                    elif i < len(task.args):
-                        current_args[task.args[i].name] = render(
-                            da,
-                            manifest_path=task_file,
-                            task_args=task_args,
-                            target_prefix=task_prefix,
-                        )
+        current_args = task_args[name]
 
         cmd = task.cmd
         if cmd is None:
@@ -419,7 +397,7 @@ def _execute_dry_run(
     order: list[str],
     tasks: dict[str, Task],
     target_name: str,
-    task_args: dict[str, str],
+    task_args: dict[str, dict[str, str]],
     task_file: Path,
     conda_prefix: Path | None,
     task_prefixes: dict[str, Path | None],
@@ -435,36 +413,7 @@ def _execute_dry_run(
             continue
 
         task_prefix = task_prefixes.get(name, conda_prefix)
-
-        if name == target_name:
-            current_args = task_args
-        else:
-            dep_info = next(
-                (d for d in tasks[target_name].depends_on if d.task == name),
-                None,
-            )
-            current_args = {}
-            if dep_info and dep_info.args:
-                for i, da in enumerate(dep_info.args):
-                    if isinstance(da, dict):
-                        current_args.update(
-                            {
-                                key: render(
-                                    value,
-                                    manifest_path=task_file,
-                                    task_args=task_args,
-                                    target_prefix=task_prefix,
-                                )
-                                for key, value in da.items()
-                            }
-                        )
-                    elif i < len(task.args):
-                        current_args[task.args[i].name] = render(
-                            da,
-                            manifest_path=task_file,
-                            task_args=task_args,
-                            target_prefix=task_prefix,
-                        )
+        current_args = task_args[name]
 
         cmd = task.cmd
         if cmd is None:
@@ -489,9 +438,28 @@ def _execute_dry_run(
                 target_prefix=task_prefix,
             )
 
-    if not quiet:
-        tree = _build_dry_run_tree(target_name, tasks, rendered_cmds)
-        console.print(tree)
+    if quiet:
+        return 0
+
+    tree = Tree("", hide_root=True)
+    shown: set[str] = set()
+    pending = [(tree, target_name)]
+    while pending:
+        parent, name = pending.pop()
+        if name in shown:
+            label = status.message_label("Would run", "task", name)
+            parent.add(f"{label} [dim](already shown)[/dim]")
+            continue
+        shown.add(name)
+        node = parent.add(
+            status.message_label(
+                "Would run", "task", name, detail=rendered_cmds.get(name)
+            )
+        )
+        pending.extend(
+            (node, d.task) for d in reversed(tasks[name].depends_on) if d.task in order
+        )
+    console.print(tree)
     return 0
 
 

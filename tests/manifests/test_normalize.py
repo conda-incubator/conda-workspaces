@@ -9,7 +9,9 @@ from conda_workspaces.manifests.normalize import (
     normalize_depends_on,
     normalize_override,
     normalize_task,
+    parse_tasks_and_targets,
 )
+from conda_workspaces.models import Task, TaskDependency
 
 
 @pytest.mark.parametrize(
@@ -82,14 +84,52 @@ def test_normalize_task_list_form():
 def test_normalize_task_with_target():
     raw = {
         "cmd": "make",
+        "depends-on": ["clean"],
         "target": {
             "win-64": {"cmd": "nmake"},
         },
     }
-    task = normalize_task("build", raw)
-    assert task.platforms is not None
-    assert "win-64" in task.platforms
-    assert task.platforms["win-64"].cmd == "nmake"
+    task = normalize_task("build", raw).resolve_for_platform("win-64")
+    assert task.cmd == "nmake"
+    assert task.depends_on == [TaskDependency(task="clean")]
+
+
+@pytest.mark.parametrize(
+    "tasks",
+    [
+        {
+            "check": {
+                "cmd": "make",
+                "args": ["path"],
+                "depends-on": ["clean"],
+                "env": {"CI": "1"},
+                "default-environment": "dev",
+            }
+        },
+        {},
+    ],
+    ids=["override", "target-only"],
+)
+@pytest.mark.parametrize(
+    ("definition", "fields"),
+    [
+        ("nmake", {"cmd": "nmake"}),
+        ({"cmd": ["nmake", "all"]}, {"cmd": ["nmake", "all"]}),
+        ({"depends-on": ["lint"]}, {"depends_on": [TaskDependency(task="lint")]}),
+        (
+            ["lint", {"task": "test"}],
+            {"depends_on": [TaskDependency(task="lint"), TaskDependency(task="test")]},
+        ),
+    ],
+    ids=["string", "command-table", "dependencies-table", "list"],
+)
+def test_target_table_replaces_whole_task(tasks, definition, fields):
+    target = {"win-64": {"tasks": {"check": definition}}}
+
+    task = parse_tasks_and_targets({"tasks": tasks, "target": target})["check"]
+
+    assert task.resolve_for_platform("win-64") == Task(name="check", **fields)
+    assert task.resolve_for_platform("osx-64").target_only is not bool(tasks)
 
 
 def test_normalize_task_full_dict():

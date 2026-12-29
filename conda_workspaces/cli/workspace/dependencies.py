@@ -142,14 +142,23 @@ class DependencyLocation:
         config: WorkspaceConfig,
         environment: Environment,
         platform: str,
+        dependency_key: str,
     ) -> Iterator[DependencyLocation]:
         """Return dependency locations from lowest to highest precedence."""
-        platform_keys = (None, *config.target_platform_keys(platform))
+
+        def platform_keys(owner: Feature | Environment) -> list[str | None]:
+            targets = (
+                owner.target_conda_dependencies
+                if dependency_key == "dependencies"
+                else owner.target_pypi_dependencies
+            )
+            return [None, *config.target_platform_keys(platform, targets)]
+
         for feature in config.resolve_features(environment):
             feature_name = None if feature.is_default else feature.name
-            for platform_key in platform_keys:
+            for platform_key in platform_keys(feature):
                 yield cls(feature=feature_name, platform=platform_key)
-        for platform_key in platform_keys:
+        for platform_key in platform_keys(environment):
             yield cls(environment=environment.name, platform=platform_key)
 
     def ensure_table(
@@ -500,7 +509,9 @@ def effective_dependency_location(
 ) -> DependencyLocation | None:
     """Return the last declaration that wins for one environment and platform."""
     winner = None
-    for location in DependencyLocation.precedence(config, environment, platform):
+    for location in DependencyLocation.precedence(
+        config, environment, platform, dependency_key
+    ):
         table = location.find_table(source)
         if table is not None and name in table.get(dependency_key, {}):
             winner = location

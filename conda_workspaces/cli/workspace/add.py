@@ -150,10 +150,8 @@ def execute_add(args: argparse.Namespace, *, console: Console | None = None) -> 
     for env_name in env_names:
         env = config.environments[env_name]
         for configured_platform in resolve_environment(config, env_name).platforms:
-            if (
-                location.platform is not None
-                and location.platform
-                not in config.target_platform_keys(configured_platform)
+            if location.platform is not None and not config.target_platform_keys(
+                configured_platform, [location.platform]
             ):
                 continue
             for name in added_names:

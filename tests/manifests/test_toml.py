@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import re
+import tomllib
+from dataclasses import fields
 from pathlib import Path
 
 import pytest
@@ -19,7 +21,7 @@ from conda_workspaces.manifests.toml import (
     parse_pypi_dependencies,
     parse_target_overrides,
 )
-from conda_workspaces.models import Feature, MatchSpec, WorkspaceConfig
+from conda_workspaces.models import Feature, MatchSpec, TaskOverride, WorkspaceConfig
 
 
 @pytest.mark.parametrize(
@@ -659,6 +661,83 @@ def test_v1_schema_envs_dir_matches_runtime(
         and re.search(definition["pattern"], envs_dir) is not None
     ) is valid
     assert runtime_valid is valid
+
+
+def schema_accepts(definitions: dict, definition: dict | bool, value: object) -> bool:
+    """Evaluate the JSON schema keywords that the task definitions use."""
+    if isinstance(definition, bool):
+        return definition
+    if "$ref" in definition:
+        definition = definitions[definition["$ref"].removeprefix("#/$defs/")]
+    if "oneOf" in definition:
+        matches = [schema_accepts(definitions, o, value) for o in definition["oneOf"]]
+        return matches.count(True) == 1
+    match definition["type"], value:
+        case "string", str():
+            return True
+        case "array", list():
+            items = definition["items"]
+            return all(schema_accepts(definitions, items, item) for item in value)
+        case "object", dict():
+            known = definition.get("properties", {})
+            other = definition["additionalProperties"]
+            return value.keys() >= set(definition.get("required", [])) and all(
+                schema_accepts(definitions, known.get(key, other), item)
+                for key, item in value.items()
+            )
+    return False
+
+
+@pytest.mark.parametrize(
+    ("manifest", "valid"),
+    [
+        ('[tasks.a]\nargs = ["path"]', True),
+        ('[tasks.a]\nargs = [{ arg = "path", default = "b", choices = ["b"] }]', True),
+        ('[tasks.a]\ndepends-on = [{ task = "b", args = ["c", { d = "e" }] }]', True),
+        ('[tasks]\na = ["b", { task = "c" }]', True),
+        ('[tasks.a.target.win-64]\ncmd = "b"', True),
+        ('[target.win-64.tasks]\na = ["b", { task = "c" }]', True),
+        ('[tasks.a]\nargs = [{ default = "b" }]', False),
+        ('[tasks.a]\nargs = [{ arg = "path", choice = ["b"] }]', False),
+        ('[tasks.a]\nargs = [{ arg = "path", choices = "b" }]', False),
+        ('[tasks.a]\ndepends-on = [{ task = "b", args = [{ path = 1 }] }]', False),
+        ('[tasks.a.target.win-64]\ndescription = "b"', False),
+        ('[tasks.a.target]\nwin-64 = "b"', False),
+    ],
+    ids=[
+        "argument-name-only",
+        "argument-choices",
+        "argument-passed-by-name",
+        "list-of-dependencies",
+        "task-target",
+        "target-list-of-dependencies",
+        "argument-unnamed",
+        "argument-unknown-key",
+        "argument-choices-not-a-list",
+        "argument-passed-non-string",
+        "task-target-ignored-field",
+        "task-target-not-a-table",
+    ],
+)
+def test_v1_schema_tasks(manifest: str, valid: bool) -> None:
+    schema_path = Path(__file__).parents[2] / "schema" / "conda-toml-1.schema.json"
+    schema = json.loads(schema_path.read_text(encoding="utf-8"))
+
+    accepted = all(
+        schema_accepts(schema["$defs"], schema["properties"][name], table)
+        for name, table in tomllib.loads(manifest).items()
+    )
+
+    assert accepted is valid
+
+
+def test_v1_schema_task_target_fields_match_runtime() -> None:
+    schema_path = Path(__file__).parents[2] / "schema" / "conda-toml-1.schema.json"
+    schema = json.loads(schema_path.read_text(encoding="utf-8"))
+
+    assert set(schema["$defs"]["taskOverride"]["properties"]) == {
+        field.name.replace("_", "-") for field in fields(TaskOverride)
+    }
 
 
 @pytest.mark.parametrize(

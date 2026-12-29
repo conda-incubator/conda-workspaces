@@ -7,11 +7,14 @@ import io
 import json
 from typing import TYPE_CHECKING
 
+import pytest
+from conda.base.context import Context
 from rich.console import Console
 
 if TYPE_CHECKING:
     from pathlib import Path
 
+import conda_workspaces.manifests as manifests_mod
 from conda_workspaces.cli.task.list import execute_list
 
 
@@ -57,6 +60,48 @@ def test_list_json(sample_yaml):
     assert "build" in data["tasks"]
     assert "file" in data
     assert "_setup" not in data["tasks"]
+
+
+def test_list_shows_tasks_for_this_platform(tmp_path, monkeypatch):
+    monkeypatch.setattr(Context, "subdir", "linux-64")
+    path = tmp_path / "conda.toml"
+    path.write_text(
+        '[tasks]\nbuild = "make"\nclean = "rm -rf build"\n\n'
+        '[target.unix.tasks]\nbuild = "make -j4"\n\n'
+        '[target.win.tasks]\nsetup = "nmake setup"\n'
+    )
+
+    console, buf = _make_console()
+    execute_list(_list_args(path, use_json=True), console=console)
+
+    assert json.loads(buf.getvalue())["tasks"] == {
+        "build": {"name": "build", "cmd": "make -j4"},
+        "clean": {"name": "clean", "cmd": "rm -rf build"},
+    }
+
+
+@pytest.mark.parametrize(
+    ("target", "reads"),
+    [("", 0), ('\n[target.unix.tasks]\nbuild = "make -j4"\n', 1)],
+    ids=["no-targets", "targets"],
+)
+def test_list_reads_workspace_only_for_targets(tmp_path, monkeypatch, target, reads):
+    """Loading the workspace is slow, and only target tables need it."""
+    path = tmp_path / "conda.toml"
+    path.write_text('[tasks]\nbuild = "make"\n' + target)
+    parse = manifests_mod.detect_and_parse
+    calls = []
+
+    def recording_parse(*args):
+        calls.append(args)
+        return parse(*args)
+
+    monkeypatch.setattr(manifests_mod, "detect_and_parse", recording_parse)
+
+    console, _ = _make_console()
+    execute_list(_list_args(path), console=console)
+
+    assert len(calls) == reads
 
 
 def test_list_shows_task_name(tmp_path):

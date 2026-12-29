@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+from dataclasses import replace
 from io import StringIO
 from typing import TYPE_CHECKING
 
@@ -33,6 +34,7 @@ from conda_workspaces.importers.serialize import config_to_toml
 from conda_workspaces.manifests import base as manifest_base
 from conda_workspaces.manifests import find_parser as find_manifest_parser
 from conda_workspaces.models import WorkspaceConfig
+from conda_workspaces.resolver import resolve_environment
 from conda_workspaces.runner import SubprocessShell
 
 from ..conftest import make_args
@@ -1325,6 +1327,73 @@ def test_pixi_tasks_preserved(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     ("filename", "prefix"),
+    [("pixi.toml", ""), ("pyproject.toml", "tool.conda.")],
+    ids=["pixi", "pyproject"],
+)
+def test_import_keeps_target_tables(tmp_path: Path, filename: str, prefix: str) -> None:
+    """Every platform gets the same tasks and dependencies as before."""
+    target_dependencies = "".join(
+        f'[{prefix}{level}target.{target}.{kind}]\npackage-{i} = "=={version}"\n'
+        for i, level in enumerate(("", "feature.test.", "environments.test."))
+        for version, target in enumerate(("unix", "linux-64"))
+        for kind in ("dependencies", "pypi-dependencies")
+    )
+    source = tmp_path / filename
+    source.write_text(
+        f"""\
+[{prefix}workspace]
+name = "import-test"
+channels = ["conda-forge"]
+platforms = ["linux-64", "osx-arm64", "win-64"]
+
+[{prefix}tasks]
+clean = "rm -rf build"
+build = {{ cmd = "make", depends-on = ["clean"] }}
+
+[{prefix}target.linux.tasks]
+build = "make linux"
+
+{target_dependencies}
+[{prefix}target.linux-64.tasks]
+build = ["clean"]
+
+[{prefix}target.win-64.tasks]
+clean = "rd /s /q build"
+setup = "nmake setup"
+
+[{prefix}feature.dev.target."*".tasks]
+test = "pytest"
+
+[{prefix}feature.dev.target.linux-64.tasks]
+test = {{ cmd = "pytest --forked", env = {{ CI = "1" }} }}
+""",
+        encoding="utf-8",
+    )
+    imported = tmp_path / "conda.toml"
+    doc = find_importer(source).convert(source)
+    imported.write_text(tomlkit.dumps(doc), encoding="utf-8")
+
+    def per_platform(path: Path) -> dict[tuple[str, str], object]:
+        parser = find_manifest_parser(path)
+        config = parser.parse(path)
+        result: dict[tuple[str, str], object] = {}
+        for platform in config.platforms:
+            for name, task in parser.parse_tasks(path).items():
+                task = task.resolve_for_platform(platform)
+                result[platform, name] = replace(task, platforms=None)
+            for environment in config.environments:
+                resolved = resolve_environment(config, environment, platform)
+                result[platform, f"{environment} environment"] = (
+                    resolved.conda_dependencies,
+                    resolved.pypi_dependencies,
+                )
+        return result
+
+    assert per_platform(imported) == per_platform(source)
+
+
+@pytest.mark.parametrize(
+    ("filename", "prefix"),
     [
         ("pixi.toml", ""),
         ("pyproject.toml", "tool.conda."),
@@ -2516,3 +2585,22 @@ def test_import_pyproject_keeps_limits_of_every_group(
         }
 
     assert resolved(imported) == resolved(source)
+
+
+@pytest.mark.parametrize("table", ["pypi-dependencies", "dependencies"])
+def test_import_pyproject_rejects_limits_for_overlapping_targets(
+    tmp_path: Path, table: str
+) -> None:
+    """The last matching table wins, so a limit in an earlier one is ignored."""
+    source = tmp_path / "pyproject.toml"
+    source.write_text(
+        '[dependency-groups]\ndev = ["foo>=1"]\n'
+        '[tool.conda.workspace]\nchannels = []\nplatforms = ["linux-64", "win-64"]\n'
+        '[tool.conda.environments.dev]\nfeatures = ["dev"]\n'
+        f'[tool.conda.environments.dev.target.linux-64.{table}]\nfoo = "<9"\n'
+        '[tool.conda.environments.dev.target.unix.pypi-dependencies]\nfoo = "<8"\n',
+        encoding="utf-8",
+    )
+
+    with pytest.raises(CondaWorkspacesError, match="'foo'.*overlapping targets"):
+        find_importer(source).convert(source)

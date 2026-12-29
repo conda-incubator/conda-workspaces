@@ -254,10 +254,19 @@ constraints, except `libc` may also use pixi's inline table form
 
 ### `[target.<platform>]`
 
-Per-platform overrides for the default feature.  `<platform>` may be
-a declared platform name or the backing conda subdir of a declared rich
-platform. When both match, the subdir target is merged first and the
-declared rich-platform name can override it.
+Per-platform overrides for the default feature.  `<platform>` is one of:
+
+- a declared platform name or a conda subdir, such as `linux-64`,
+- a family: `linux`, `osx` (or `macos`), `win`, or `unix` for every
+  `linux-*`, `osx-*`, `freebsd-*` and `emscripten-*` subdir, or
+- a pattern for platform names in which `*` matches any text, such as
+  `"linux-*"`.
+
+When several tables match a platform, they are merged in the order they
+appear in the manifest, so the last one wins. Put broad tables such as
+`[target.unix]` before narrow ones. A table that matches no platform has
+no effect. These rules are the same as in pixi and apply to every
+`target` table in the manifest.
 
 | Field | Type | Description |
 |---|---|---|
@@ -336,14 +345,18 @@ dependencies are merged after its unqualified private dependencies.
 
 ### `[tasks]`
 
-Named tasks runnable via `conda task run <name>`.  Each value is
-either a command string or a *task table*.
+Named tasks runnable via `conda task run <name>`.  Each value is one of:
+
+- a command string: `"pytest"`,
+- a list of *task deps*, short for a task with only `depends-on`:
+  `["lint", { task = "test" }]` (pixi reads only entries written as tables), or
+- a *task table*:
 
 | Field | Type | Description |
 |---|---|---|
 | `cmd` | string or array of string | Command to execute.  Omit to define an alias whose only purpose is `depends-on`. |
 | `args` | array of *task arg* | Named arguments with optional defaults. |
-| `depends-on` | array of *task dep* | Tasks to run before this one. |
+| `depends-on` | array of *task dep* | Tasks to run before this one, in the order listed. |
 | `cwd` | string | Working directory for the task. A relative path starts from the directory that contains the manifest. |
 | `env` | table of `string -> string` | Environment variables to set. |
 | `description` | string | Human-readable description. |
@@ -351,10 +364,15 @@ either a command string or a *task table*.
 | `outputs` | array of string | Glob patterns for cache outputs. |
 | `clean-env` | boolean | Run with a minimal environment. |
 | `default-environment` | string | Conda environment to activate by default for this task. |
-| `target` | table of `[target.<platform>.tasks]` | Per-platform overrides. |
+| `target` | table of `platform -> table` | Fields to change on one platform, such as `[tasks.build.target.win-64]`. Accepts every field above except `description` and `default-environment`. Fields it leaves out keep their values. pixi rejects this table. |
 
-A *task arg* is an inline table such as
-`{ arg = "path", default = "tests/" }`.
+A *task arg* is one of:
+
+- a string naming a required argument: `"path"`, or
+- an inline table with extra fields:
+  `{ arg = "path", default = "tests/", choices = ["tests/", "docs/"] }`.
+  An argument without a `default` is required. `choices` lists the values it
+  accepts.
 
 Named arguments can be rendered in list-form `cmd` entries and data fields
 such as `env`, `inputs`, and `outputs`. Shell command strings reject named
@@ -366,11 +384,18 @@ A *task dep* is one of:
 - a string naming another task: `"build"`, or
 - an inline table with extra fields:
   `{ task = "test", args = ["tests/unit/"], environment = "py311" }`.
+  `args` holds values by position, or inline tables of values by name such as
+  `{ path = "tests/unit/" }`.
 
 ### `[target.<platform>.tasks]`
 
-Platform-specific task overrides.  Each entry follows the same shape
-as a `[tasks]` entry.
+Tasks for one platform.  Each entry follows the same shape as a
+`[tasks]` entry and replaces the whole task with that name on the
+platform, as in pixi. To change single fields, use the task's own
+`target` table.
+
+A task that is only defined here doesn't exist on other platforms. Running
+it there, directly or as a dependency, is an error.
 
 ## Composition rules
 
@@ -568,9 +593,9 @@ byte-for-byte interchangeable.
 
 | Direction | Holds? | Why |
 |---|---|---|
-| Every valid `conda.toml` is a valid `pixi.toml` (modulo filename). | No | The core workspace/dependency/task fields overlap intentionally, but conda-workspaces extensions such as `default-environment` and `[workspace.archive]` are not pixi schema guarantees. |
+| Every valid `conda.toml` is a valid `pixi.toml` (modulo filename). | No | The core workspace/dependency/task fields overlap intentionally, but conda-workspaces extensions such as a task's `target` table and `[workspace.archive]` are not pixi schema guarantees. |
 | Every valid `pixi.toml` is a valid `conda.toml`. | No | Pixi's `[workspace]` accepts additional fields (`authors`, `license`, `readme`, `homepage`, `repository`, `documentation`, `requires-pixi`, `preview`, `build-variants`, `conda-pypi-map`, …) that this v1 schema does not list. The schema is a strict validation target and rejects unknown keys (`additionalProperties: false`). |
-| pixi reads our `default-environment` task field. | No | `default-environment` (in `[tasks]` and `[feature.*.tasks]`) is a conda-workspaces extension. Pixi may ignore it. |
+| pixi reads every task that `conda.toml` accepts. | No | A task's own `target` table and plain task names in a list are conda-workspaces extensions. Pixi rejects them. |
 | conda-workspaces reads `pixi.toml`. | Yes | conda-workspaces ships a separate compatibility reader for `pixi.toml` and `[tool.pixi.*]`. That reader is out of scope for this spec and is documented in [Configuration](../configuration.md). |
 
 Two intentional differences from `pixi.toml`:
