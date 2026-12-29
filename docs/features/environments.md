@@ -230,6 +230,10 @@ requirement and a `[pypi-dependencies]` table list the same package and one of
 them names such a source, the table entry is used. A conda dependency also
 replaces a requirement that names a source.
 
+Naming two different sources for one package in the same group or extra is an
+error. So is using groups or extras with different sources in one environment,
+unless a table entry or conda dependency replaces them.
+
 A reference to the project's own extras, such as `my-project[plot]`, adds their
 requirements but doesn't install the project. For that, add the project as a
 [path dependency](#pypi-dependencies). The reference can't have a version, URL or
