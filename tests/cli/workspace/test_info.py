@@ -313,6 +313,9 @@ vcs = {{ git = "https://example.com/repo.git", branch = "main" }}
 [{prefix}feature.test.target.linux-64-cuda.dependencies]
 shared = ">=3"
 
+[{prefix}feature.test.target.linux-64-cuda.pypi-dependencies]
+flask = ">=3"
+
 [{prefix}environments.test]
 features = ["test"]
 
@@ -386,6 +389,15 @@ standalone = ">=1"
     assert pypi["vcs"]["spec"] == {
         "git": "https://example.com/repo.git",
         "branch": "main",
+    }
+    assert pypi["flask"]["provenance"] == {
+        "source": "workspace",
+        "table": (f"[{prefix}feature.test.target.linux-64-cuda.pypi-dependencies]"),
+        "location": {
+            "environment": None,
+            "feature": "test",
+            "platform": "linux-64-cuda",
+        },
     }
 
     isolated = details["isolated"]
