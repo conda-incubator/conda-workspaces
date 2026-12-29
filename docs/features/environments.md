@@ -162,11 +162,11 @@ together in a single pass and handles `.whl` installation.
 
 To use PyPI dependencies you need:
 
-- [conda-pypi](https://github.com/conda/conda-pypi) (`>=0.9.0`) for
-  name mapping and wheel extraction
+- [conda-pypi](https://github.com/conda/conda-pypi) for name mapping and
+  wheel extraction, which is installed with conda
 - [conda-rattler-solver](https://github.com/conda-incubator/conda-rattler-solver)
-  as the solver backend (no longer a hard dependency of conda-pypi, so
-  install it explicitly)
+  as the solver backend, which is conda's default unless you have configured
+  another solver
 - The `conda-pypi` channel (`conda config --append channels conda-pypi`)
   which serves pure Python packages from PyPI as conda packages using
   sharded repodata (requires the rattler solver)
@@ -240,8 +240,9 @@ environment marker.
 Markers such as `sys_platform == 'win32'` are checked for each platform the
 workspace locks. Markers on the Python version are checked against the workspace's
 `python` dependency. If that leaves both outcomes open, the solver decides once it
-has picked a Python version. This needs the rattler solver. libmamba ignores the
-condition and always installs the package, so conda-workspaces prints a warning.
+has picked a Python version. This needs the rattler solver, conda's default.
+libmamba ignores the condition and always installs the package, so
+conda-workspaces prints a warning.
 
 conda can't solve for one package under two conditions, such as
 `numpy<2; python_version < '3.12'` next to `numpy>=2; python_version >= '3.12'`.
