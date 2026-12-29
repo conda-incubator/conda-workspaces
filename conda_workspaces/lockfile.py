@@ -465,9 +465,19 @@ def check_lockfile_satisfiability(
                 env_name,
                 current_lock_platform,
             )
+        try:
+            pypi_specs = _build_pypi_specs(target_resolved)
+        except SolveError as exc:
+            return LockfileStatus(status=_stale, reason=str(exc))
+        python = records_by_name.get("python")
         requested_specs = [
             *target_resolved.conda_dependencies.values(),
-            *_build_pypi_specs(target_resolved),
+            *(
+                spec
+                for spec in pypi_specs
+                if not (condition := spec.get_raw_value("when"))
+                or (python is not None and MatchSpec(condition).match(python))
+            ),
         ]
         requested_specs.extend(target_resolved.system_requirement_specs())
         try:

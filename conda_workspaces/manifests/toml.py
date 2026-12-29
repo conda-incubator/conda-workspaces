@@ -13,6 +13,7 @@ import logging
 from typing import TYPE_CHECKING
 
 import tomlkit
+from packaging.markers import Marker
 
 from ..exceptions import WorkspaceParseError
 from ..models import (
@@ -356,6 +357,9 @@ def parse_pypi_dependencies(raw: dict[str, Any]) -> dict[str, PyPIDependency]:
                 tag=spec.get("tag"),
                 rev=spec.get("rev"),
                 url=spec.get("url"),
+                marker=str(Marker(markers))
+                if (markers := spec.get("env-markers"))
+                else None,
             )
         else:
             raise ValueError(f"PyPI dependency '{name}' must be a string or table")

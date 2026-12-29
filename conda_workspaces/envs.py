@@ -374,6 +374,9 @@ def _build_pypi_specs(
     ``_install_path_deps``; git and URL deps are not installed yet.
 
     Returns an empty list if ``conda-pypi`` is not installed.
+
+    conda merges specs for one package and cannot keep different conditions
+    apart, so those raise :class:`SolveError` instead of losing one.
     """
     pypi_deps = [
         dep
@@ -410,12 +413,34 @@ def _build_pypi_specs(
         )
 
     specs: list[MatchSpec] = []
+    conditions: dict[str | None, str | None] = {
+        spec.name: None for spec in resolved.conda_dependencies.values()
+    }
     for dep in pypi_deps:
         conda_name = pypi_to_conda_name(dep.name)
+        if conditions.setdefault(conda_name, dep.when) != dep.when:
+            raise SolveError(
+                resolved.name,
+                f"The requirements for '{dep.name}' depend on the Python version."
+                f" Narrow the 'python' dependency so that only one of them applies,"
+                f" or add a conda dependency on '{conda_name}'.",
+            )
         spec = MatchSpec(f"{conda_name}{dep.spec}" if dep.spec else conda_name)
         if dep.extras:
             spec = MatchSpec(spec, extras=dep.extras)
+        if dep.when:
+            spec = MatchSpec(spec, when=dep.when)
         specs.append(spec)
+
+    conditional = [dep for dep in pypi_deps if dep.when]
+    if conditional and conda_context.solver != "rattler":
+        log.warning(
+            "The '%s' solver ignores environment markers on the Python version.\n"
+            "  Always installed: %s\n"
+            "  To apply the markers, run: conda config --set solver rattler",
+            escape_for_console(conda_context.solver),
+            ", ".join(escape_for_console(dep.redacted()) for dep in conditional),
+        )
     return specs
 
 
@@ -437,7 +462,9 @@ def _install_path_deps(
                 "Git/URL PyPI dependency '%s' is not yet supported and will be skipped",
                 escape_for_console(dep.redacted()),
             )
-        elif dep.path:
+        elif dep.path and (
+            not dep.when or any(PrefixData(str(prefix)).query(dep.when))
+        ):
             path_deps.append(dep)
 
     if not path_deps:

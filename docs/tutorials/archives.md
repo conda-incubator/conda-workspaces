@@ -7,7 +7,7 @@ machine or in CI.
 
 ## Prerequisites
 
-- conda (>= 26.3) with the conda-workspaces plugin installed
+- conda (>= 26.10) with the conda-workspaces plugin installed
 - A workspace with a manifest (`conda.toml`, `pixi.toml`, or `pyproject.toml`) and `conda.lock`
 
 ## Create a workspace archive

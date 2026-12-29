@@ -6518,6 +6518,36 @@ def test_satisfiability_rejects_full_match_spec_mismatch(
 
 
 @pytest.mark.parametrize(
+    ("markers", "reason"),
+    [
+        (("python_version < '3.11'",), ""),
+        (("python_version >= '3.11'",), "'tomli' is required"),
+        (
+            ("python_version < '3.11'", "python_version >= '3.11'"),
+            "depend on the Python version",
+        ),
+    ],
+    ids=["not-needed", "missing", "conflicting"],
+)
+def test_satisfiability_checks_python_markers(
+    satisfiability_config_factory,
+    lockfile_data_factory,
+    markers: tuple[str, ...],
+    reason: str,
+) -> None:
+    """The locked Python 3.12 decides markers that the manifest leaves open."""
+    config = satisfiability_config_factory(platforms=["linux-64"])
+    config.features["default"].requirements = {
+        marker: PyPIDependency(name="tomli", marker=marker) for marker in markers
+    }
+
+    result = check_lockfile_satisfiability(config, lockfile_data_factory(), "linux-64")
+
+    assert (result.status == LockfileStatus.UP_TO_DATE) is (not reason)
+    assert reason in result.reason
+
+
+@pytest.mark.parametrize(
     ("url", "secrets"),
     [
         (

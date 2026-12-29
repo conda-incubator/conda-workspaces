@@ -490,7 +490,7 @@ def test_yaml_import_preserves_conda_fields_and_pypi_extras(
     "manifest_kind",
     ["environment", "anaconda-project", "conda-project"],
 )
-def test_yaml_import_rejects_pypi_markers(
+def test_yaml_import_keeps_pypi_markers(
     tmp_path: Path,
     manifest_kind: str,
 ) -> None:
@@ -518,7 +518,23 @@ def test_yaml_import_rejects_pypi_markers(
             encoding="utf-8",
         )
 
-    with pytest.raises(ValueError, match="cannot represent environment markers"):
+    imported = find_importer(path).convert(path).unwrap()
+
+    marked = {"version": ">=2", "env-markers": 'python_version < "3.13"'}
+    tables = [imported, *imported.get("feature", {}).values()]
+    found = [t["pypi-dependencies"] for t in tables if "pypi-dependencies" in t]
+    assert found == [{"secure-client": marked}]
+
+
+def test_yaml_import_rejects_conflicting_pypi_markers(tmp_path: Path) -> None:
+    path = tmp_path / "environment.yml"
+    path.write_text(
+        "name: split\ndependencies:\n  - pip:\n"
+        "      - \"numpy<2; python_version < '3.12'\"\n"
+        "      - \"numpy>=2; python_version >= '3.12'\"\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(CondaWorkspacesError, match="different environment"):
         find_importer(path).convert(path)
 
 
@@ -2414,24 +2430,28 @@ def test_execute_named_import_runs_complete_lifecycle_before_prefix_install(
     assert ("Imported" in output.getvalue()) is (failure_stage is None)
 
 
-def test_import_pyproject_keeps_selected_dependency_groups(tmp_path: Path) -> None:
+def test_import_pyproject_keeps_python_requirements(tmp_path: Path) -> None:
     path = tmp_path / "pyproject.toml"
     path.write_text(
-        '[dependency-groups]\ndev = ["pytest>=8", "ruff"]\n'
+        "[project]\ndependencies = [\"colorama; os_name == 'nt'\"]\n"
+        '[dependency-groups]\ndev = ["pytest>=8", "my-tool"]\n'
         "old = [\"tomli; python_version < '3.11'\"]\n"
         '[tool.conda.workspace]\nchannels = ["conda-forge"]\nplatforms = ["linux-64"]\n'
-        '[tool.conda.feature.dev.pypi-dependencies]\nruff = ">=0.9"\n'
+        '[tool.conda.feature.dev.pypi-dependencies]\nMy_Tool = ">=0.9"\n'
         '[tool.conda.environments]\ndev = ["dev"]\n',
         encoding="utf-8",
     )
 
-    features = find_importer(path).convert(path).unwrap()["feature"]
+    imported = find_importer(path).convert(path).unwrap()
 
-    assert features == {
+    assert imported["pypi-dependencies"] == {
+        "colorama": {"env-markers": 'os_name == "nt"'}
+    }
+    assert imported["feature"] == {
         "dev": {
             "pypi-dependencies": {
                 "pytest": {"version": ">=8"},
-                "ruff": {"version": ">=0.9"},
+                "My_Tool": {"version": ">=0.9"},
             }
         }
     }
@@ -2472,7 +2492,7 @@ def test_import_pyproject_keeps_limits_of_every_group(
     source.write_text(
         "[dependency-groups]\nempty = []\n"
         'default = ["foo>=1", "bar", "linked @ https://example.test/linked.whl"]\n'
-        'dev = ["foo!=2", "baz>=3"]\ntest = ["baz"]\n'
+        'dev = ["foo!=2", "baz>=3; sys_platform == \'win32\'"]\ntest = ["baz"]\n'
         '[tool.conda.workspace]\nchannels = ["conda-forge"]\n'
         'platforms = ["linux-64", "win-64"]\n'
         "[tool.conda.environments]\n"

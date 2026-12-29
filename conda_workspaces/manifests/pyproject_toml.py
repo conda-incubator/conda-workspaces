@@ -217,43 +217,71 @@ class PyprojectTomlParser(ManifestParser):
         )
 
         parse_features_and_envs(source, config, path, self)
-        self.add_dependency_groups(config, data, path)
+        self.add_python_requirements(config, data, path)
         return config
 
-    def add_dependency_groups(
+    def add_python_requirements(
         self,
         config: WorkspaceConfig,
         data: dict[str, Any],
         path: Path,
     ) -> None:
-        """Add the PEP 735 groups that environments select as features.
+        """Add requirements from the standard Python tables to features.
 
-        A group named ``default`` joins the default feature, as in pixi. Other
-        unselected groups are not resolved, so a group that only works with
-        other tools cannot break the workspace.
+        ``project.dependencies`` and a group or extra named ``default`` join the
+        default feature. Other extras and PEP 735 groups become features of the
+        same name when an environment lists them, and a group wins over an extra,
+        as in pixi. The rest are not read, so one that only works with other
+        tools cannot break the workspace.
         """
-        groups = data.get("dependency-groups", {})
-        if not isinstance(groups, dict):
-            raise WorkspaceParseError(path, "[dependency-groups] must be a table.")
-        known = {canonicalize_name(name) for name in groups}
-        selected = {Feature.DEFAULT_NAME} & known
-        for environment in config.environments.values():
-            for index, name in enumerate(environment.features):
-                if canonicalize_name(name) in known:
-                    feature_name = self.feature_name(config, name, path)
-                    environment.features[index] = feature_name
-                    selected.add(feature_name)
-        if not selected:
-            return
-        project = canonicalize_name(data.get("project", {}).get("name", ""))
+        project = data.get("project", {})
+        tables = {
+            "dependency-groups": data.get("dependency-groups", {}),
+            "project.optional-dependencies": project.get("optional-dependencies", {}),
+        }
+        for table, value in tables.items():
+            if not isinstance(value, dict):
+                raise WorkspaceParseError(path, f"[{table}] must be a table.")
+        groups, extras = tables.values()
+        default = Feature.DEFAULT_NAME
         try:
-            resolver = DependencyGroupResolver(groups)
-            for name in sorted(selected):
+            # Extras have the same shape as groups, so one resolver reads both.
+            group_resolver = DependencyGroupResolver(groups)
+            extra_resolver = DependencyGroupResolver(extras)
+            readers = {
+                name: resolver
+                for resolver in (extra_resolver, group_resolver)
+                for name in resolver.dependency_groups
+            }
+            selected = {default} & readers.keys()
+            for environment in config.environments.values():
+                for index, name in enumerate(environment.features):
+                    if canonicalize_name(name) in readers:
+                        feature_name = self.feature_name(config, name, path)
+                        environment.features[index] = feature_name
+                        selected.add(feature_name)
+            dependencies = {default: project.get("dependencies", [])}
+            for name, resolver in (
+                (default, DependencyGroupResolver(dependencies)),
+                *(
+                    (name, readers[canonicalize_name(name)])
+                    for name in sorted(selected)
+                ),
+            ):
                 feature = config.features.setdefault(name, Feature(name=name))
-                for requirement in self.expand_dependency_group(resolver, name, path):
-                    dependency = self.shared_requirement(requirement, project, path)
-                    seen = feature.requirements.get(dependency.name)
-                    feature.requirements[dependency.name] = (
+                for requirement in self.expand_requirements(
+                    resolver,
+                    name,
+                    path,
+                    project=canonicalize_name(project.get("name", "")),
+                    extras=extra_resolver,
+                ):
+                    dependency = replace(
+                        PyPIDependency.from_requirement(requirement),
+                        name=canonicalize_name(requirement.name),
+                    )
+                    seen = feature.requirements.get(dependency.key)
+                    feature.requirements[dependency.key] = (
                         seen.combined(dependency) if seen else dependency
                     )
         except ExceptionGroup as exc:
@@ -275,61 +303,57 @@ class PyprojectTomlParser(ManifestParser):
             )
         return same[0] if same else name
 
-    def expand_dependency_group(
+    def expand_requirements(
         self,
         resolver: DependencyGroupResolver,
         name: str,
         path: Path,
         *,
+        project: str,
+        extras: DependencyGroupResolver,
         parents: tuple[str, ...] = (),
         expanded: set[str] | None = None,
     ) -> Iterator[Requirement]:
-        """Yield the requirements of a group and the groups it includes.
+        """Yield the requirements of a group or extra and those it refers to.
+
+        A requirement on the project itself stands for the extras it names.
 
         Each group is expanded once. ``DependencyGroupResolver.resolve`` repeats
         a group for every include, which lets a few nested groups use up memory.
         """
         name = canonicalize_name(name)
+        label = f"{project}[{name}]" if resolver is extras else name
         expanded = set() if expanded is None else expanded
-        if name in parents:
-            chain = " -> ".join([*parents, name])
+        if label in parents:
+            chain = " -> ".join([*parents, label])
             raise WorkspaceParseError(path, f"Dependency group cycle: {chain}")
-        if name in expanded:
+        if label in expanded:
             return
-        expanded.add(name)
+        expanded.add(label)
         for item in resolver.lookup(name):
             if isinstance(item, DependencyGroupInclude):
-                yield from self.expand_dependency_group(
-                    resolver,
-                    item.include_group,
+                references = [(resolver, item.include_group)]
+            elif canonicalize_name(item.name) != project:
+                yield item
+                continue
+            elif item.specifier or item.url or item.marker:
+                raise WorkspaceParseError(
                     path,
-                    parents=(*parents, name),
-                    expanded=expanded,
+                    f"'{item}' refers to the project itself and can only name"
+                    " extras, without a version, URL or environment marker.",
                 )
             else:
-                yield item
-
-    def shared_requirement(
-        self,
-        requirement: Requirement,
-        project: str,
-        path: Path,
-    ) -> PyPIDependency:
-        """Convert a requirement from standard Python metadata."""
-        name = canonicalize_name(requirement.name)
-        if name == project:
-            raise WorkspaceParseError(
-                path,
-                f"Requirement '{requirement.name}' refers to the project itself,"
-                " which dependency groups in a workspace do not support.",
-            )
-        if requirement.marker is not None:
-            raise WorkspaceParseError(
-                path,
-                f"Requirement '{requirement.name}' uses an environment marker,"
-                " which dependency groups in a workspace do not support.",
-            )
-        return replace(PyPIDependency.from_requirement(requirement), name=name)
+                references = [(extras, extra) for extra in sorted(item.extras)]
+            for source, reference in references:
+                yield from self.expand_requirements(
+                    source,
+                    reference,
+                    path,
+                    project=project,
+                    extras=extras,
+                    parents=(*parents, label),
+                    expanded=expanded,
+                )
 
     def has_tasks(self, path: Path, *, reject_symlinks: bool = False) -> bool:
         data = self.load_toml(path, reject_symlinks=reject_symlinks)

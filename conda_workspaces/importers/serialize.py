@@ -12,7 +12,12 @@ from typing import TYPE_CHECKING, cast
 import tomlkit
 
 from ..manifests.toml import CondaTomlParser, WorkspaceDependencyResolver
-from ..models import Feature, redact_channel_name, redact_channel_url
+from ..models import (
+    Feature,
+    PyPIDependency,
+    redact_channel_name,
+    redact_channel_url,
+)
 
 if TYPE_CHECKING:
     from typing import Any
@@ -76,10 +81,7 @@ def config_to_toml(
         doc.add(
             "pypi-dependencies",
             tomlkit.item(
-                {
-                    name: dependency.to_manifest_toml()
-                    for name, dependency in default_feature.pypi_dependencies.items()
-                }
+                PyPIDependency.to_table(default_feature.pypi_dependencies.values())
             ),
         )
 
@@ -138,10 +140,7 @@ def config_to_toml(
                 if env.pypi_dependencies:
                     env_table.add(
                         "pypi-dependencies",
-                        {
-                            name: dependency.to_manifest_toml()
-                            for name, dependency in env.pypi_dependencies.items()
-                        },
+                        PyPIDependency.to_table(env.pypi_dependencies.values()),
                     )
                 if env.target_conda_dependencies or env.target_pypi_dependencies:
                     _add_target_overrides(env_table, env, env_source)
@@ -238,10 +237,7 @@ def _add_feature(
     if feature.pypi_dependencies:
         feat_tbl.add(
             "pypi-dependencies",
-            {
-                name: dependency.to_manifest_toml()
-                for name, dependency in feature.pypi_dependencies.items()
-            },
+            PyPIDependency.to_table(feature.pypi_dependencies.values()),
         )
 
     if feature.channels:
@@ -298,9 +294,6 @@ def _add_target_overrides(
         if pypi_dependencies := owner.target_pypi_dependencies.get(platform):
             plat_tbl.add(
                 "pypi-dependencies",
-                {
-                    name: dependency.to_manifest_toml()
-                    for name, dependency in pypi_dependencies.items()
-                },
+                PyPIDependency.to_table(pypi_dependencies.values()),
             )
         target.add(platform, plat_tbl)
