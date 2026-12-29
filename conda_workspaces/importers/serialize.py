@@ -12,12 +12,7 @@ from typing import TYPE_CHECKING, cast
 import tomlkit
 
 from ..manifests.toml import CondaTomlParser, WorkspaceDependencyResolver
-from ..models import (
-    Feature,
-    PyPIDependency,
-    redact_channel_name,
-    redact_channel_url,
-)
+from ..models import Feature, redact_channel_name, redact_channel_url
 
 if TYPE_CHECKING:
     from typing import Any
@@ -38,6 +33,7 @@ def config_to_toml(
     """Convert a parsed workspace config (and optional tasks) to a TOML document."""
     doc = tomlkit.document()
     source = source or {}
+    config = config.with_requirements_as_dependencies()
 
     ws = tomlkit.table()
     if config.name:
@@ -124,6 +120,9 @@ def config_to_toml(
                 or env.target_pypi_dependencies
             ):
                 env_table = tomlkit.table()
+                env_source = source.get("environments", {}).get(env_name, {})
+                if isinstance(env_source, list):
+                    env_source = {}
                 if env.features:
                     env_table.add("features", env.features)
                 if env.no_default_feature:
@@ -133,9 +132,7 @@ def config_to_toml(
                         "dependencies",
                         _conda_dependencies_to_toml(
                             env.conda_dependencies,
-                            source.get("environments", {})
-                            .get(env_name, {})
-                            .get("dependencies", {}),
+                            env_source.get("dependencies", {}),
                         ),
                     )
                 if env.pypi_dependencies:
@@ -147,11 +144,7 @@ def config_to_toml(
                         },
                     )
                 if env.target_conda_dependencies or env.target_pypi_dependencies:
-                    _add_target_overrides(
-                        env_table,
-                        env,
-                        source.get("environments", {}).get(env_name, {}),
-                    )
+                    _add_target_overrides(env_table, env, env_source)
                 envs.add(env_name, env_table)
             elif env.no_default_feature:
                 envs.add(
@@ -242,14 +235,12 @@ def _add_feature(
             ),
         )
 
-    if pypi_dependencies := PyPIDependency.add_shared(
-        feature.pypi_dependencies, feature.requirements.values()
-    ):
+    if feature.pypi_dependencies:
         feat_tbl.add(
             "pypi-dependencies",
             {
                 name: dependency.to_manifest_toml()
-                for name, dependency in pypi_dependencies.items()
+                for name, dependency in feature.pypi_dependencies.items()
             },
         )
 
@@ -276,7 +267,8 @@ def _add_feature(
     if feature.target_conda_dependencies or feature.target_pypi_dependencies:
         _add_target_overrides(feat_tbl, feature, source)
 
-    feat_container.add(feature.name, feat_tbl)
+    # An empty super table is not written, but environments may name the feature.
+    feat_container.add(feature.name, feat_tbl or tomlkit.table())
 
 
 def _add_target_overrides(
