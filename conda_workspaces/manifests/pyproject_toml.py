@@ -849,7 +849,12 @@ class PyprojectTomlParser(ManifestParser):
             return
         existing = dependencies[existing_key]
         extras = tuple(sorted({*existing.extras, *dependency.extras}))
-        marker = existing.marker or dependency.marker
+        marker = existing.marker
+        if dependency.marker is not None:
+            if marker is None:
+                marker = dependency.marker
+            elif dependency.marker != marker:
+                marker = f"({marker}) or ({dependency.marker})"
         existing_source = self._direct_source(existing)
         dependency_source = self._direct_source(dependency)
         if existing_source is not None or dependency_source is not None:

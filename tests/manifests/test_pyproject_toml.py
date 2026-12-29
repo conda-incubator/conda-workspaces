@@ -1164,6 +1164,69 @@ platforms = ["linux-64"]
         config.resolve_features(config.environments[environment])
 
 
+@pytest.mark.parametrize(
+    ("content", "feature_name", "environment"),
+    [
+        pytest.param(
+            """\
+[project]
+dependencies = [
+    "pytest; python_version >= '3.11'",
+    "pytest; sys_platform == 'win32'",
+]
+""",
+            "default",
+            "default",
+            id="project-dependencies",
+        ),
+        pytest.param(
+            """\
+[project.optional-dependencies]
+dev = ["pytest; python_version >= '3.11'"]
+
+[dependency-groups]
+dev = ["pytest; sys_platform == 'win32'"]
+
+[tool.conda.environments]
+dev = { features = ["dev"] }
+""",
+            "dev",
+            "dev",
+            id="optional-and-dependency-group",
+        ),
+    ],
+)
+def test_duplicate_requirements_preserve_distinct_markers(
+    parser,
+    tmp_path,
+    content,
+    feature_name,
+    environment,
+):
+    content = (
+        """\
+[tool.conda.workspace]
+channels = ["conda-forge"]
+platforms = ["linux-64"]
+
+"""
+        + content
+    )
+    path = tmp_path / "pyproject.toml"
+    path.write_text(content, encoding="utf-8")
+
+    config = parser.parse(path)
+
+    marker = config.features[feature_name].pypi_dependencies["pytest"].marker
+    assert marker is not None
+    assert "python_version" in marker
+    assert "sys_platform" in marker
+    assert " or " in marker
+
+    with pytest.raises(WorkspaceParseError, match="marker"):
+        config.resolve_features(config.environments[environment])
+
+
 def test_unselected_dependency_group_marker_does_not_block_default_environment(
     parser,
     tmp_path,
