@@ -9,6 +9,7 @@ import pytest
 
 import conda_workspaces.models as models_module
 from conda_workspaces.exceptions import (
+    CondaWorkspacesError,
     EnvironmentNameInvalidError,
     EnvironmentNotFoundError,
     FeatureNotFoundError,
@@ -835,6 +836,43 @@ def test_task_env_vars():
 def test_task_override(kwargs, attr, expected):
     ov = TaskOverride(**kwargs)
     assert getattr(ov, attr) == expected
+
+
+@pytest.mark.parametrize(
+    ("args", "values", "expected"),
+    [
+        ([], [], {}),
+        ([TaskArg(name="path", default="tests/")], [], {"path": "tests/"}),
+        ([TaskArg(name="path", default="tests/")], ["src/"], {"path": "src/"}),
+        (
+            [TaskArg(name="a"), TaskArg(name="b", default="y")],
+            ["x"],
+            {"a": "x", "b": "y"},
+        ),
+        (
+            [TaskArg(name="a"), TaskArg(name="b", default="y")],
+            ["x", {"b": "z"}],
+            {"a": "x", "b": "z"},
+        ),
+        ([TaskArg(name="path")], ["{{ x }}"], {"path": "{{ x }}"}),
+    ],
+    ids=["no-args", "default", "override", "mixed", "named", "not-a-template"],
+)
+def test_task_resolve_args(args, values, expected):
+    assert Task(name="t", cmd="echo", args=args).resolve_args(values) == expected
+
+
+@pytest.mark.parametrize(
+    ("arg", "values", "message"),
+    [
+        (TaskArg(name="path"), [], "Missing required argument 'path' for task 't'"),
+        (TaskArg(name="path", choices=["a", "b"]), ["c"], "Invalid value 'c'"),
+    ],
+    ids=["missing", "not-a-choice"],
+)
+def test_task_resolve_args_error(arg, values, message):
+    with pytest.raises(CondaWorkspacesError, match=message):
+        Task(name="t", cmd="echo", args=[arg]).resolve_args(values)
 
 
 @pytest.mark.parametrize(

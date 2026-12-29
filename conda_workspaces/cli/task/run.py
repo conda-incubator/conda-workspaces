@@ -26,7 +26,6 @@ from .. import status
 
 if TYPE_CHECKING:
     import argparse
-    from collections.abc import Callable
 
     from ...models import Task
 
@@ -69,75 +68,6 @@ def _env_prefix_or_none(
         return None
 
     return ctx.env_prefix(env_name)
-
-
-def _resolve_task_args(
-    task: Task,
-    values: list[str | dict[str, str]],
-    render_value: Callable[[str], str] = str,
-) -> dict[str, str]:
-    """Map positional and named values to task arguments and fill in defaults.
-
-    Values from a manifest can be templates, which *render_value* expands.
-    Command-line values are data and stay as they are.
-    """
-    result: dict[str, str] = {}
-    for i, item in enumerate(values):
-        if isinstance(item, dict):
-            result.update({name: render_value(value) for name, value in item.items()})
-        elif i < len(task.args):
-            result[task.args[i].name] = render_value(item)
-    for task_arg in task.args:
-        if task_arg.name in result:
-            value = result[task_arg.name]
-            if task_arg.choices and value not in task_arg.choices:
-                raise CondaWorkspacesError(
-                    f"Invalid value '{value}' for argument '{task_arg.name}' "
-                    f"in task '{task.name}'. "
-                    f"Choices: {', '.join(task_arg.choices)}"
-                )
-        elif task_arg.default is not None:
-            result[task_arg.name] = task_arg.default
-        else:
-            raise CondaWorkspacesError(
-                f"Missing required argument '{task_arg.name}' for task '{task.name}'"
-            )
-    return result
-
-
-def _build_dry_run_tree(
-    target_name: str,
-    tasks: dict[str, Task],
-    rendered_cmds: dict[str, str],
-) -> Tree:
-    """Build a Rich Tree, expanding each task's dependencies once."""
-
-    def _label(name: str, *, include_command: bool = True) -> str:
-        return status.message_label(
-            "Would run",
-            "task",
-            name,
-            detail=rendered_cmds.get(name) if include_command else None,
-        )
-
-    tree = Tree(_label(target_name))
-    expanded = {target_name}
-    pending = [(tree, iter(tasks[target_name].depends_on))]
-    while pending:
-        parent, dependencies = pending[-1]
-        dependency = next(dependencies, None)
-        if dependency is None:
-            pending.pop()
-            continue
-        name = dependency.task
-        if name in expanded:
-            label = _label(name, include_command=False)
-            parent.add(f"{label} [dim](already shown)[/dim]")
-            continue
-        child = parent.add(_label(name))
-        expanded.add(name)
-        pending.append((child, iter(tasks[name].depends_on)))
-    return tree
 
 
 def execute_run(args: argparse.Namespace, *, console: Console | None = None) -> int:
@@ -231,23 +161,27 @@ def execute_run(args: argparse.Namespace, *, console: Console | None = None) -> 
         for name, env_name in task_environments.items()
     }
 
-    task_args = {target_name: _resolve_task_args(tasks[target_name], args.task_args)}
+    task_args = {target_name: tasks[target_name].resolve_args(args.task_args)}
     # Dependents come first, so a task's arguments are final before it passes any on.
     for name in reversed(order):
         if name not in task_args:
-            task_args[name] = _resolve_task_args(tasks[name], [])
+            task_args[name] = tasks[name].resolve_args([])
         for dependency in tasks[name].depends_on:
             if dependency.task not in order or not dependency.args:
                 continue
-            passed = _resolve_task_args(
-                tasks[dependency.task],
-                dependency.args,
-                partial(
-                    render,
-                    manifest_path=task_file,
-                    task_args=task_args[name],
-                    target_prefix=task_prefixes.get(dependency.task, conda_prefix),
-                ),
+            render_value = partial(
+                render,
+                manifest_path=task_file,
+                task_args=task_args[name],
+                target_prefix=task_prefixes.get(dependency.task, conda_prefix),
+            )
+            passed = tasks[dependency.task].resolve_args(
+                [
+                    {key: render_value(value) for key, value in item.items()}
+                    if isinstance(item, dict)
+                    else render_value(item)
+                    for item in dependency.args
+                ]
             )
             selected = task_args.setdefault(dependency.task, passed)
             if selected != passed:
@@ -468,9 +402,26 @@ def _execute_dry_run(
                 target_prefix=task_prefix,
             )
 
-    if not quiet:
-        tree = _build_dry_run_tree(target_name, tasks, rendered_cmds)
-        console.print(tree)
+    if quiet:
+        return 0
+
+    tree = Tree("", hide_root=True)
+    shown: set[str] = set()
+    pending = [(tree, target_name)]
+    while pending:
+        parent, name = pending.pop()
+        if name in shown:
+            label = status.message_label("Would run", "task", name)
+            parent.add(f"{label} [dim](already shown)[/dim]")
+            continue
+        shown.add(name)
+        node = parent.add(
+            status.message_label(
+                "Would run", "task", name, detail=rendered_cmds.get(name)
+            )
+        )
+        pending.extend((node, d.task) for d in reversed(tasks[name].depends_on))
+    console.print(tree)
     return 0
 
 

@@ -5,13 +5,14 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from conda.base.context import Context
 from conda.utils import quote_for_shell
 
 import conda_workspaces.cli.task.run as run_mod
-from conda_workspaces.cli.task.run import _resolve_task_args, execute_run
+from conda_workspaces.cli.task.run import execute_run
 from conda_workspaces.context import WorkspaceContext
 from conda_workspaces.exceptions import (
     CondaWorkspacesError,
@@ -20,7 +21,6 @@ from conda_workspaces.exceptions import (
     TaskExecutionError,
     WorkspaceParseError,
 )
-from conda_workspaces.models import Task, TaskArg, TaskDependency
 
 
 def _run_args(
@@ -99,35 +99,20 @@ def env_prefix_stub(monkeypatch):
     return prefixes
 
 
-@pytest.mark.parametrize(
-    ("args_def", "cli_args", "expected"),
-    [
-        ([], [], {}),
-        ([TaskArg(name="path", default="tests/")], [], {"path": "tests/"}),
-        ([TaskArg(name="path", default="tests/")], ["src/"], {"path": "src/"}),
-        (
-            [TaskArg(name="a"), TaskArg(name="b", default="y")],
-            ["x"],
-            {"a": "x", "b": "y"},
-        ),
-        (
-            [TaskArg(name="a"), TaskArg(name="b", default="y")],
-            ["x", {"b": "z"}],
-            {"a": "x", "b": "z"},
-        ),
-        ([TaskArg(name="path")], ["{{ x }}"], {"path": "{{ x }}"}),
-    ],
-    ids=["no-args", "default", "override", "mixed", "named", "not-a-template"],
-)
-def test_resolve_task_args(args_def, cli_args, expected):
-    task = Task(name="t", cmd="echo", args=args_def)
-    assert _resolve_task_args(task, cli_args) == expected
+@pytest.fixture
+def dry_run_tree(tmp_path):
+    """Return a function that dry-runs a task and gives its node in the tree."""
 
+    def run(manifest, task_name):
+        task_file = tmp_path / "conda.toml"
+        task_file.write_text(manifest)
+        printed = []
+        console = SimpleNamespace(print=printed.append)
+        args = _run_args(task_file, task_name=task_name, dry_run=True)
+        assert execute_run(args, console=console) == 0
+        return printed[0].children[0]
 
-def test_resolve_task_args_missing_required():
-    task = Task(name="t", cmd="echo", args=[TaskArg(name="path")])
-    with pytest.raises(CondaWorkspacesError, match="Missing required argument"):
-        _resolve_task_args(task, [])
+    return run
 
 
 def test_execute_run_dry_run_single(tmp_path, capsys):
@@ -159,25 +144,15 @@ def test_execute_run_dry_run_with_deps(tmp_path, capsys):
 
 
 @pytest.mark.parametrize("shape", ["shared-descendants", "deep-chain"])
-def test_dry_run_tree_bounds_dependency_expansion(shape: str) -> None:
-    count = 16 if shape == "shared-descendants" else 1200
-    tasks = {
-        str(index): Task(
-            name=str(index),
-            cmd="echo safe",
-            depends_on=[
-                TaskDependency(task=str(dependency))
-                for dependency in range(
-                    max(0, index - (2 if shape == "shared-descendants" else 1)), index
-                )
-            ],
-        )
+def test_dry_run_tree_bounds_dependency_expansion(dry_run_tree, shape):
+    count, width = (16, 2) if shape == "shared-descendants" else (1200, 1)
+    manifest = "".join(
+        f"[tasks.t{index}]\ncmd = 'echo safe'\n"
+        f"depends-on = {[f't{i}' for i in range(max(0, index - width), index)]}\n"
         for index in range(count)
-    }
+    )
 
-    tree = run_mod._build_dry_run_tree(str(count - 1), tasks, {})
-
-    nodes = [tree]
+    nodes = [dry_run_tree(manifest, f"t{count - 1}")]
     expanded = []
     for node in nodes:
         nodes.extend(node.children)
@@ -190,18 +165,15 @@ def test_dry_run_tree_bounds_dependency_expansion(shape: str) -> None:
         assert any("already shown" in node.label for node in nodes)
 
 
-def test_dry_run_tree_shows_shared_command_detail_once() -> None:
+def test_dry_run_tree_shows_shared_command_detail_once(dry_run_tree):
     command = "echo " + "large-command-" * 4096
-    tasks = {
-        "root": Task(name="root", depends_on=[TaskDependency(task="leaf")] * 32),
-        "leaf": Task(name="leaf", cmd=command),
-    }
+    root = dry_run_tree(
+        f"[tasks]\nleaf = '{command}'\nroot = {['leaf'] * 32}\n", "root"
+    )
 
-    tree = run_mod._build_dry_run_tree("root", tasks, {"leaf": command})
-
-    assert len(tree.children) == 32
-    assert all("leaf" in child.label for child in tree.children)
-    assert sum(command in child.label for child in tree.children) == 1
+    assert len(root.children) == 32
+    assert all("leaf" in child.label for child in root.children)
+    assert sum(command in child.label for child in root.children) == 1
 
 
 def test_execute_run_dry_run_alias(tmp_path, capsys):

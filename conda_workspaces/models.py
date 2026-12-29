@@ -29,6 +29,7 @@ from conda.models.channel import Channel
 from conda.models.match_spec import MatchSpec
 
 from .exceptions import (
+    CondaWorkspacesError,
     EnvironmentNameInvalidError,
     EnvironmentNotFoundError,
     FeatureNotFoundError,
@@ -934,6 +935,31 @@ class Task:
     def is_hidden(self) -> bool:
         """Hidden tasks (prefixed with ``_``) are omitted from listings."""
         return self.name.startswith("_")
+
+    def resolve_args(self, values: list[str | dict[str, str]]) -> dict[str, str]:
+        """Map *values*, given by position or by name, to this task's arguments.
+
+        Arguments without a value use their default.
+        """
+        result: dict[str, str] = {}
+        for i, value in enumerate(values):
+            if isinstance(value, dict):
+                result.update(value)
+            elif i < len(self.args):
+                result[self.args[i].name] = value
+        for arg in self.args:
+            if arg.name not in result:
+                if arg.default is None:
+                    raise CondaWorkspacesError(
+                        f"Missing required argument '{arg.name}' for task '{self.name}'"
+                    )
+                result[arg.name] = arg.default
+            elif arg.choices and result[arg.name] not in arg.choices:
+                raise CondaWorkspacesError(
+                    f"Invalid value '{result[arg.name]}' for argument '{arg.name}' "
+                    f"in task '{self.name}'. Choices: {', '.join(arg.choices)}"
+                )
+        return result
 
     def resolve_for_platform(self, subdir: str) -> Task:
         """Return a copy of this task with platform overrides merged in.
