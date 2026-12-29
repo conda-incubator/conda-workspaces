@@ -447,7 +447,8 @@ class PyPIDependency:
     @property
     def key(self) -> str:
         """Return a key that keeps requirements with different markers apart."""
-        return f"{self.name}; {self.marker}" if self.marker else self.name
+        name = canonicalize_name(self.name)
+        return f"{name}; {self.marker}" if self.marker else name
 
     @property
     def has_source(self) -> bool:
@@ -525,7 +526,7 @@ class PyPIDependency:
         merged = dict(entries)
         names = {canonicalize_name(name): name for name in entries}
         for requirement in shared:
-            key = names.get(requirement.name, requirement.key)
+            key = names.get(canonicalize_name(requirement.name), requirement.key)
             if key in entries:
                 entry = merged[key]
                 if entry.has_source or requirement.has_source:
@@ -1092,7 +1093,7 @@ class WorkspaceConfig:
                             [
                                 requirement
                                 for requirement in feature.requirements.values()
-                                if requirement.name not in skipped
+                                if canonicalize_name(requirement.name) not in skipped
                             ],
                         ).values()
                     ),

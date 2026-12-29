@@ -504,6 +504,11 @@ def dependency_group_manifest(tmp_path):
             ),
             ["Foo>=1", 'Foo>=2; python_version < "3.11"'],
         ),
+        (
+            'dev = ["Backports.zstd>=1", "backports-zstd<2", "jaraco.classes<4"]',
+            '[tool.conda.pypi-dependencies]\n"Jaraco.Classes" = ">=3"',
+            ["Jaraco.Classes<4,>=3", "backports.zstd<2,>=1"],
+        ),
     ],
     ids=[
         "simple",
@@ -518,6 +523,7 @@ def dependency_group_manifest(tmp_path):
         "markers",
         "marker-settled-by-python",
         "marker-adds-to-pypi-table-but-not-to-conda",
+        "dotted-names",
     ],
 )
 def test_selected_dependency_group(

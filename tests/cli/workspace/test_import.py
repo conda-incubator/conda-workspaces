@@ -2542,8 +2542,8 @@ def test_import_pyproject_keeps_python_requirements(tmp_path: Path) -> None:
         ),
         '[tool.conda.environments.dev.target."*".pypi-dependencies]\nfoo = "<9"\n',
         '[tool.conda.feature.dev.pypi-dependencies]\nfoo = { path = "./foo" }\n',
-        '[tool.conda.dependencies]\nlinked = "*"\n',
-        '[tool.conda.feature.test.dependencies]\nlinked = "*"\n',
+        '[tool.conda.dependencies]\n"linked.pkg" = "*"\n',
+        '[tool.conda.feature.test.dependencies]\n"linked.pkg" = "*"\n',
         '[tool.conda.feature.dev.pypi-dependencies]\nBar = { path = "./bar" }\n',
     ],
     ids=[
@@ -2567,7 +2567,7 @@ def test_import_pyproject_keeps_limits_of_every_group(
     source = tmp_path / "pyproject.toml"
     source.write_text(
         "[dependency-groups]\nempty = []\n"
-        'default = ["foo>=1", "bar", "linked @ https://example.test/linked.whl"]\n'
+        'default = ["foo>=1", "bar", "linked.pkg @ https://example.test/a.whl"]\n'
         'dev = ["foo!=2", "baz>=3; sys_platform == \'win32\'"]\ntest = ["baz"]\n'
         '[tool.conda.workspace]\nchannels = ["conda-forge"]\n'
         'platforms = ["linux-64", "win-64"]\n'
