@@ -517,12 +517,13 @@ class PyPIDependency:
         }
         version = python.get_raw_value("version") if python is not None else None
         minors = self.python_minors(version or "*") or self.python_minors("*")
+        marker = Marker(self.marker)
         # shortcut: treats every patch release as X.Y.0, check each patch if
         # markers on python_full_version need to tell them apart.
         matching = [
             minor
             for minor in minors
-            if Marker(self.marker).evaluate(
+            if marker.evaluate(
                 {
                     **environment,
                     "python_version": f"3.{minor}",
