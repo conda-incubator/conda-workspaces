@@ -164,11 +164,11 @@ together in a single pass and handles `.whl` installation.
 
 To use PyPI dependencies you need:
 
-- [conda-pypi](https://github.com/conda/conda-pypi) (`>=0.9.0`) for
-  name mapping and wheel extraction
+- [conda-pypi](https://github.com/conda/conda-pypi) for name mapping and
+  wheel extraction, which is installed with conda
 - [conda-rattler-solver](https://github.com/conda-incubator/conda-rattler-solver)
-  as the solver backend (no longer a hard dependency of conda-pypi, so
-  install it explicitly)
+  as the solver backend, which is conda's default unless you have configured
+  another solver
 - The `conda-pypi` channel (`conda config --append channels conda-pypi`)
   which serves pure Python packages from PyPI as conda packages using
   sharded repodata (requires the rattler solver)
@@ -180,9 +180,75 @@ requirements are installed into the target environment and can add or update
 packages there, including after a locked install.
 
 Git and URL dependencies are parsed for pixi manifest compatibility but are not
-installed yet. `conda workspace install` skips them with a warning. If
-`conda-pypi` is not installed, version-only PyPI dependencies are skipped
-with a warning, while local path dependencies raise an installation error.
+installed yet. `conda workspace install` skips them with a warning.
+
+(dependency-groups)=
+
+### Python project dependencies
+
+In a `pyproject.toml`, `project.dependencies` are part of the default feature.
+An environment can also use the project's optional dependencies and its
+[dependency groups](https://packaging.python.org/en/latest/specifications/dependency-groups/)
+by listing them as features:
+
+```toml
+[project]
+name = "my-project"
+dependencies = ["requests>=2", "tomli; python_version < '3.11'"]
+
+[project.optional-dependencies]
+plot = ["matplotlib"]
+
+[dependency-groups]
+test = ["pytest>=8", "coverage[toml]"]
+dev = [{ include-group = "test" }, "my-project[plot]", "ruff"]
+
+[tool.conda.workspace]
+channels = ["conda-forge"]
+platforms = ["linux-64", "osx-arm64"]
+
+[tool.conda.dependencies]
+python = ">=3.12"
+
+[tool.conda.environments]
+test = ["test"]
+dev = ["dev"]
+```
+
+An extra or group named `default` is also part of the default feature. Others that
+no environment lists are ignored. If a feature with the same name exists, the
+requirements are added to it. If an extra and a group share a name, the group is
+used.
+
+When these requirements, a `[pypi-dependencies]` table or the conda dependencies
+need the same package, all their version limits apply. Metadata shared with other
+Python tools can say `numpy>=1.26` while the workspace asks for a specific conda
+build of NumPy, which then has to be 1.26 or newer.
+
+A local path, Git repository or URL can't be combined with other entries. If a
+requirement and a `[pypi-dependencies]` table list the same package and one of
+them names such a source, the table entry is used. A conda dependency also
+replaces a requirement that names a source.
+
+A reference to the project's own extras, such as `my-project[plot]`, adds their
+requirements but doesn't install the project. For that, add the project as a
+[path dependency](#pypi-dependencies). The reference can't have a version, URL or
+environment marker.
+
+### Environment markers
+
+Markers such as `sys_platform == 'win32'` are checked for each platform the
+workspace locks. Markers on the Python version are checked against the workspace's
+`python` dependency, or `requires-python` if there is none. If that leaves both
+outcomes open, the solver decides once it has picked a Python version. This needs
+the rattler solver, conda's default. libmamba ignores the condition and always
+installs the package, so conda-workspaces prints a warning.
+
+conda can't solve for one package under two conditions, such as
+`numpy<2; python_version < '3.12'` next to `numpy>=2; python_version >= '3.12'`.
+Narrow the `python` dependency so that only one of them applies, or add a conda
+dependency on the package, which replaces requirements that depend on the Python
+version.
 
 See the [PyPI dependencies tutorial](../tutorials/pypi-dependencies.md)
 for a full walkthrough including editable installs and troubleshooting.

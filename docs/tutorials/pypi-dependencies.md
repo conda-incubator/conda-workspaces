@@ -1,7 +1,7 @@
 # PyPI dependencies
 
 Add versioned PyPI dependencies and editable local packages to a
-workspace. First, install the plugins that resolve and install them.
+workspace. First, add the channel that provides them.
 
 ## Manifest compatibility with pixi
 
@@ -14,12 +14,10 @@ plugin system.
 
 ## Prerequisites
 
-PyPI dependency support requires two conda packages and a channel
-configuration:
+conda 26.10 and later install the two plugins that PyPI dependencies need,
+conda-pypi and conda-rattler-solver. You only need to add a channel:
 
 ```bash
-conda install -n base conda-forge::conda-pypi conda-forge::conda-rattler-solver
-conda config --set solver rattler
 conda config --append channels conda-pypi
 ```
 
@@ -27,20 +25,14 @@ conda-pypi translates PyPI package names to their conda equivalents
 and handles wheel extraction and editable installs.
 
 conda-rattler-solver is the solver backend that can resolve conda
-and PyPI packages together in a single pass. Since conda-pypi 0.9.0 it
-is no longer installed automatically, so you need to install it
-explicitly.
+and PyPI packages together in a single pass. conda uses it by default. If
+you have configured another solver, switch with
+`conda config --set solver rattler`.
 
 The `conda-pypi` channel on `conda.anaconda.org` makes pure Python
 packages from PyPI available as conda packages. It uses sharded
 repodata, which requires the rattler solver to read. Without this
 channel, the solver has no source for PyPI-originated packages.
-
-If conda-pypi is missing, `conda workspace install` prints warnings and
-skips version-only and local path PyPI dependencies. If
-conda-rattler-solver is missing, install still translates version-only
-PyPI dependencies into specs but warns that the configured solver may
-not be able to read the `conda-pypi` channel.
 
 :::{seealso}
 These tools build on the conda plugin architecture defined in
@@ -151,22 +143,6 @@ a warning, so use local path dependencies for editable project code or
 publish the package to a channel that conda can solve from.
 
 ## Troubleshooting
-
-### "conda-pypi is not installed"
-
-Install it:
-
-```bash
-conda install -n base conda-forge::conda-pypi
-```
-
-### "conda-rattler-solver is not installed"
-
-Since conda-pypi 0.9.0, the solver backend is a separate package:
-
-```bash
-conda install -n base conda-forge::conda-rattler-solver
-```
 
 ### Solve failures with PyPI packages
 

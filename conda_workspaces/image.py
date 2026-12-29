@@ -51,7 +51,7 @@ if TYPE_CHECKING:
 
 DEFAULT_BASE_IMAGE: Final = "debian:bookworm-slim"
 BOOTSTRAP_IMAGE: Final = "quay.io/condaforge/miniforge3:26.7.2-0"
-BUILD_TOOLS: Final = ("conda-workspaces=0.9.0", "conda-pypi>=0.9.0")
+BUILD_TOOLS: Final = ("conda>=26.10", "conda-workspaces")
 OCI_PLATFORMS: Final = {"linux-64": "linux/amd64", "linux-aarch64": "linux/arm64"}
 
 

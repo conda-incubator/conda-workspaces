@@ -5,7 +5,7 @@ and Windows can reproduce their environments from the same `conda.lock`.
 
 ## Prerequisites
 
-- conda (>= 26.3) with conda-workspaces >= 0.8.0 installed
+- conda (>= 26.10) with conda-workspaces >= 0.8.0 installed
 - An existing workspace with a `conda.toml` (see [Your first
   workspace](first-workspace.md) if you need one)
 

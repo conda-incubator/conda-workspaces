@@ -135,7 +135,7 @@ class ManifestImporter(ABC):
         """Extract PyPI dependencies from ``pip:`` entries in a package list."""
         if not isinstance(packages, list):
             raise ValueError("Manifest dependencies must be a list.")
-        pypi: dict[str, object] = {}
+        pypi: dict[str, PyPIDependency] = {}
         for pkg in packages:
             if isinstance(pkg, str):
                 continue
@@ -164,18 +164,9 @@ class ManifestImporter(ABC):
                     raise ValueError(
                         "Cannot import direct PyPI package sources safely."
                     )
-                if req.marker is not None:
-                    raise ValueError(
-                        f"Cannot import PyPI dependency '{req.name}' because"
-                        " workspace manifests cannot represent environment markers."
-                    )
-                dependency = PyPIDependency(
-                    name=req.name,
-                    spec=str(req.specifier),
-                    extras=tuple(sorted(req.extras)),
-                )
-                pypi[req.name] = dependency.to_manifest_toml()
-        return pypi
+                dependency = PyPIDependency.from_requirement(req)
+                pypi[dependency.key] = dependency
+        return PyPIDependency.to_table(pypi.values())
 
     @staticmethod
     def redact_channels(channels: object) -> list[str]:

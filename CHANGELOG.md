@@ -6,8 +6,34 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+### Added
+
+- Read PEP 735 `[dependency-groups]` from `pyproject.toml`. An environment that
+  lists a group name in its `features` gets the group's requirements as PyPI
+  dependencies, including those from `include-group`. A group named `default`
+  joins the default feature. Version limits add to those of conda dependencies
+  and `[pypi-dependencies]` entries for the same package. (#243)
+- Read `project.dependencies` from `pyproject.toml` into the default feature, and
+  `[project.optional-dependencies]` as features of the same name, as pixi does.
+  References to the project's own extras, such as `my-project[test]`, are
+  expanded.
+- Use `requires-python` from `[project]` as the `python` dependency of a
+  workspace defined in `pyproject.toml`. A `python` dependency in the workspace
+  configuration takes precedence. If your workspace had no `python` dependency,
+  run `conda workspace lock` after upgrading. (#244)
+- Support environment markers on PyPI dependencies, including `env-markers` in
+  `[pypi-dependencies]` tables.
+
 ### Changed
 
+- Environments in a `pyproject.toml` workspace now include
+  `project.dependencies`, so existing `conda.lock` files may be out of date.
+- Require conda 26.10, which installs conda-pypi and conda-rattler-solver and
+  uses the rattler solver by default. PyPI extras and environment markers need
+  it.
+- Require conda-lockfiles 0.2.2.
+- Install the latest conda-workspaces release and its dependencies when building
+  workspace images, instead of version 0.9.0.
 - A task under `[target.<platform>.tasks]` now replaces the whole task on that
   platform, as in pixi. It used to change only the fields it set. Repeat the
   fields you want to keep. If `build` has `depends-on = ["clean"]`, replace
@@ -39,6 +65,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixed
 
+- Accept PyPI extras in any spelling, such as `TOML` or `Foo_Bar`, instead of
+  failing with "Invalid extras names".
+- Install PyPI dependencies that accept any version, such as `six = "*"`. They
+  were left out of the environment and `conda.lock` without an error.
 - Resolve arguments for tasks run through `depends-on` the same way as for the
   task named on the command line. Defaults and `choices` apply, a missing
   argument is reported by name, and arguments passed further down the

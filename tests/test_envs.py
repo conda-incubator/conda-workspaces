@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import builtins
-import importlib.util
 import logging
 import sys
 import types
@@ -59,8 +57,6 @@ from conda_workspaces.models import (
     WorkspaceConfig,
 )
 from conda_workspaces.resolver import ResolvedEnvironment
-
-_real_find_spec = importlib.util.find_spec
 
 
 @pytest.fixture
@@ -1036,19 +1032,6 @@ def fake_pypi_translate(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(sys.modules, "conda_pypi.translate", tr_mod)
 
 
-@pytest.fixture
-def block_conda_pypi(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Make all ``conda_pypi.*`` imports raise ImportError."""
-    real_import = builtins.__import__
-
-    def _block(name, *args, **kwargs):
-        if name.startswith("conda_pypi"):
-            raise ImportError("no conda-pypi")
-        return real_import(name, *args, **kwargs)
-
-    monkeypatch.setattr(builtins, "__import__", _block)
-
-
 @pytest.mark.parametrize(
     "dep, expected_name",
     [
@@ -1064,8 +1047,9 @@ def block_conda_pypi(monkeypatch: pytest.MonkeyPatch) -> None:
             {"name": "requests", "extras": ("socks",)},
             "requests",
         ),
+        ({"name": "requests", "spec": "*"}, "requests"),
     ],
-    ids=["translates-names", "handles-extras", "extras-without-version"],
+    ids=["translates-names", "handles-extras", "extras-without-version", "any-version"],
 )
 def test_build_pypi_specs(
     fake_pypi_translate: None,
@@ -1084,6 +1068,49 @@ def test_build_pypi_specs(
     assert specs[0].name == expected_name
     assert specs[0].get_raw_value("version") == (pypi_dep.spec or None)
     assert specs[0].get_raw_value("extras") == (pypi_dep.extras or None)
+
+
+@pytest.mark.parametrize("solver, warns", [("rattler", False), ("libmamba", True)])
+def test_build_pypi_specs_adds_condition(
+    fake_pypi_translate: None,
+    caplog: pytest.LogCaptureFixture,
+    solver: str,
+    warns: bool,
+) -> None:
+    dependency = PyPIDependency(name="tomli", spec=">=2", when="python <3.11")
+    resolved = ResolvedEnvironment(
+        name="default", pypi_dependencies={dependency.key: dependency}
+    )
+    with conda_context._override("solver", solver):
+        specs = _build_pypi_specs(resolved)
+
+    assert specs == [MatchSpec("tomli >=2", when="python <3.11")]
+    assert ("ignores environment markers" in caplog.text) is warns
+
+
+@pytest.mark.parametrize(
+    "conda, whens",
+    [
+        ({}, ("python <3.12", "python >=3.12")),
+        ({}, (None, "python <3.12")),
+        ({"numpy": MatchSpec("numpy")}, ("python <3.12",)),
+    ],
+    ids=["split", "partly-conditional", "conda-dependency"],
+)
+def test_build_pypi_specs_rejects_mixed_conditions(
+    fake_pypi_translate: None,
+    conda: dict[str, MatchSpec],
+    whens: tuple[str | None, ...],
+) -> None:
+    resolved = ResolvedEnvironment(
+        name="default",
+        conda_dependencies=conda,
+        pypi_dependencies={
+            str(when): PyPIDependency(name="numpy", when=when) for when in whens
+        },
+    )
+    with pytest.raises(SolveError, match="depend on the Python version"):
+        _build_pypi_specs(resolved)
 
 
 def test_build_pypi_specs_skips_path_deps(
@@ -1125,67 +1152,6 @@ def test_build_pypi_specs_returns_empty(pypi_deps: dict) -> None:
     deps = {k: PyPIDependency(**v) for k, v in pypi_deps.items()}
     resolved = ResolvedEnvironment(name="default", pypi_dependencies=deps)
     assert _build_pypi_specs(resolved) == []
-
-
-def test_build_pypi_specs_no_conda_pypi(
-    block_conda_pypi: None,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """Returns empty list and warns when conda-pypi is not installed."""
-    resolved = ResolvedEnvironment(
-        name="default",
-        pypi_dependencies={
-            "requests": PyPIDependency(name="requests"),
-        },
-    )
-
-    with caplog.at_level(logging.WARNING):
-        specs = _build_pypi_specs(resolved)
-
-    assert specs == []
-    assert "conda-pypi is not installed" in caplog.text
-    assert "conda install -n base conda-forge::conda-pypi" in caplog.text
-
-
-def test_build_pypi_specs_no_rattler_solver(
-    fake_pypi_translate: None,
-    monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """Warns when conda-pypi is available but conda-rattler-solver is not."""
-    monkeypatch.setattr(
-        "importlib.util.find_spec",
-        lambda name: None if name == "conda_rattler_solver" else _real_find_spec(name),
-    )
-    resolved = ResolvedEnvironment(
-        name="default",
-        pypi_dependencies={
-            "requests": PyPIDependency(name="requests"),
-        },
-    )
-
-    with caplog.at_level(logging.WARNING):
-        specs = _build_pypi_specs(resolved)
-
-    assert len(specs) == 1
-    assert "conda-rattler-solver is not installed" in caplog.text
-    assert "conda install -n base conda-forge::conda-rattler-solver" in caplog.text
-
-
-def test_install_path_deps_no_conda_pypi(
-    block_conda_pypi: None,
-    tmp_path: Path,
-) -> None:
-    """A missing conda-pypi installation fails the environment install."""
-    resolved = ResolvedEnvironment(
-        name="default",
-        pypi_dependencies={
-            "local": PyPIDependency(name="local", path="./src", editable=True),
-        },
-    )
-
-    with pytest.raises(SolveError, match="require conda-pypi"):
-        _install_path_deps(tmp_path, resolved)
 
 
 def test_install_path_deps_skips_normal(tmp_path: Path) -> None:
@@ -1315,6 +1281,40 @@ def test_install_path_deps_success(
     ]
     assert conda_context.channels == ("defaults", "conda-pypi")
     assert conda_context.channel_priority == ChannelPriority.FLEXIBLE
+
+
+@pytest.mark.parametrize(
+    "when, installed",
+    [("python <3.11", False), ("python >=3.11", True)],
+    ids=["not-needed", "needed"],
+)
+def test_install_path_deps_checks_condition(
+    fake_pypi_build: tuple, tmp_path: Path, when: str, installed: bool
+) -> None:
+    """The Python in the prefix decides whether a local project is installed."""
+    prefix = tmp_path / "prefix"
+    (prefix / "conda-meta").mkdir(parents=True)
+    PrefixData(str(prefix)).insert(
+        PrefixRecord(
+            name="python",
+            version="3.12.0",
+            build="0",
+            build_number=0,
+            channel="conda-forge",
+            subdir="linux-64",
+            fn="python-3.12.0-0.conda",
+            url="https://conda.anaconda.org/conda-forge/linux-64/python-3.12.0-0.conda",
+        )
+    )
+    resolved = ResolvedEnvironment(
+        name="default",
+        pypi_dependencies={
+            "local": PyPIDependency(name="local", path="./src", when=when)
+        },
+    )
+    _install_path_deps(prefix, resolved)
+
+    assert bool(fake_pypi_build[1]) is installed
 
 
 @pytest.mark.parametrize(

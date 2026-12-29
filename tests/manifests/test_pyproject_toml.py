@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from conda.models.match_spec import MatchSpec
 
 from conda_workspaces.exceptions import WorkspaceParseError
 from conda_workspaces.manifests.pyproject_toml import PyprojectTomlParser
@@ -50,6 +51,102 @@ def test_parse_dependencies(parser, sample_pyproject_toml):
     default = config.features["default"]
     assert "python" in default.conda_dependencies
     assert str(default.conda_dependencies["python"].version) == ">=3.11"
+
+
+@pytest.mark.parametrize("tool", ["conda", "pixi"])
+@pytest.mark.parametrize(
+    "requires_python, tables, environment, expected",
+    [
+        (">= 3.11, < 4", "", "default", "python >=3.11,<4"),
+        ("==3.11.*", "", "default", "python 3.11.*"),
+        ("", "", "default", None),
+        (
+            ">=3.11",
+            '[tool.TOOL.dependencies]\npython = "3.12.*"',
+            "default",
+            "python 3.12.*",
+        ),
+        (
+            ">=3.11",
+            '[tool.TOOL.target.linux-64.dependencies]\npython = "3.12.*"',
+            "default",
+            "python 3.12.*",
+        ),
+        (
+            ">=3.11",
+            (
+                '[tool.TOOL.feature.old.dependencies]\npython = "3.10.*"\n'
+                '[tool.TOOL.environments]\nold = ["old"]'
+            ),
+            "old",
+            "python 3.10.*",
+        ),
+        (
+            ">=3.11",
+            "[tool.TOOL.environments]\nbare = { no-default-feature = true }",
+            "bare",
+            None,
+        ),
+    ],
+    ids=[
+        "range",
+        "wildcard",
+        "empty",
+        "explicit-dependency",
+        "explicit-target",
+        "explicit-feature",
+        "no-default-feature",
+    ],
+)
+def test_parse_requires_python(
+    parser, tmp_path, tool, requires_python, tables, environment, expected
+):
+    """``requires-python`` applies unless the workspace sets its own ``python``."""
+    path = tmp_path / "pyproject.toml"
+    path.write_text(
+        f"""\
+[project]
+name = "requires-python"
+requires-python = "{requires_python}"
+
+[tool.{tool}.workspace]
+channels = ["conda-forge"]
+platforms = ["linux-64"]
+
+{tables.replace("TOOL", tool)}
+""",
+        encoding="utf-8",
+    )
+
+    config = parser.parse(path)
+    dependencies = config.merged_conda_dependencies(
+        config.environments[environment], "linux-64"
+    )
+    assert dependencies.get("python") == (MatchSpec(expected) if expected else None)
+
+
+@pytest.mark.parametrize(
+    "requires_python, installs_tomli", [(">=3.10", True), (">=3.11", False)]
+)
+def test_requires_python_decides_markers(
+    parser, tmp_path, requires_python, installs_tomli
+):
+    path = tmp_path / "pyproject.toml"
+    path.write_text(
+        f"""\
+[project]
+requires-python = "{requires_python}"
+dependencies = ["tomli; python_version < '3.11'"]
+
+[tool.conda.workspace]
+channels = ["conda-forge"]
+platforms = ["linux-64"]
+""",
+        encoding="utf-8",
+    )
+    config = parser.parse(path)
+    merged = config.merged_pypi_dependencies(config.environments["default"], "linux-64")
+    assert bool(merged) is installs_tomli
 
 
 def test_parse_workspace_dependency_inheritance(parser, tmp_path: Path):
@@ -284,3 +381,278 @@ platforms = [
     config = parser.parse(path)
     assert config.platforms == ["osx-arm64", "linux-64"]
     assert config.platform_system_requirements == {"linux-64": {"glibc": "2.28"}}
+
+
+@pytest.fixture
+def dependency_group_manifest(tmp_path):
+    """Return a writer for a manifest whose ``dev`` environment selects ``dev``."""
+
+    def write(groups: str, tables: str = "") -> Path:
+        path = tmp_path / "pyproject.toml"
+        path.write_text(
+            f"[dependency-groups]\n{groups}\n"
+            '[project]\nname = "My_App"\n'
+            "[tool.conda.workspace]\n"
+            'channels = ["conda-forge"]\nplatforms = ["linux-64"]\n'
+            f"{tables}\n[tool.conda.environments]\nplain = []\n"
+            'dev = ["dev"]\nboth = ["dev", "test"]\n',
+            encoding="utf-8",
+        )
+        return path
+
+    return write
+
+
+@pytest.mark.parametrize(
+    "groups, tables, expected",
+    [
+        ('dev = ["ruff>=0.9", "coverage[toml]"]', "", ["coverage[toml]", "ruff>=0.9"]),
+        (
+            'Dev = ["pytest<9", {include-group = "T_d"}]\nt-d = ["PyTest[x]>=8"]',
+            "",
+            ["pytest[x]<9,>=8"],
+        ),
+        (
+            'dev = ["my.py<1", "ruff"]',
+            '[tool.conda.feature.dev.pypi-dependencies]\nmy_py = ">=0.5"',
+            ["my_py<1,>=0.5", "ruff"],
+        ),
+        (
+            'dev = ["foo[a]>=2", "bar>=1", "baz @ ./baz", "ruff"]',
+            (
+                '[tool.conda.pypi-dependencies]\nfoo = "*"\nbaz = ">=3"\n'
+                'bar = { path = "./bar" }'
+            ),
+            ["bar @ ./bar", "baz>=3", "foo[a]>=2", "ruff"],
+        ),
+        (
+            'dev = ["pytest>=7", "torch @ https://example.com/torch.whl", "ruff"]',
+            '[tool.conda.dependencies]\npytest = "7.4.*"\npytorch = "*"',
+            ["pytest>=7", "ruff"],
+        ),
+        (
+            'dev = ["ruff"]',
+            (
+                '[tool.conda.dependencies]\npytest = "7.4.*"\n'
+                '[tool.conda.pypi-dependencies]\npytest = ">=7"'
+            ),
+            ["pytest>=7", "ruff"],
+        ),
+        ('dev = ["ruff"]\nold = ["my-app[nope]"]', "", ["ruff"]),
+        (
+            "dev = ['tomli; python_version < \"3.11\"', 'ruff; os_name == \"nt\"']",
+            "",
+            ['tomli; python_version < "3.11"'],
+        ),
+        (
+            """dev = [
+                "numpy<2; python_version < '3.12'",
+                "numpy>=2; python_version >= '3.12'",
+            ]""",
+            '[tool.conda.dependencies]\npython = "3.13.*"',
+            ["numpy>=2"],
+        ),
+        (
+            """dev = [
+                "foo>=2; python_version < '3.11'",
+                "bar>=2; python_version < '3.11'",
+            ]""",
+            (
+                '[tool.conda.dependencies]\nbar = "*"\n'
+                '[tool.conda.pypi-dependencies]\nFoo = ">=1"'
+            ),
+            ["Foo>=1", 'Foo>=2; python_version < "3.11"'],
+        ),
+    ],
+    ids=[
+        "simple",
+        "include-merges-repeats",
+        "adds-to-pypi-table",
+        "pypi-table-source-wins",
+        "conda-dependency-replaces-source",
+        "conda-keeps-explicit-pypi-table",
+        "unselected-group-ignored",
+        "markers",
+        "marker-settled-by-python",
+        "marker-adds-to-pypi-table-but-not-to-conda",
+    ],
+)
+def test_selected_dependency_group(
+    parser, dependency_group_manifest, groups, tables, expected
+):
+    config = parser.parse(dependency_group_manifest(groups, tables))
+
+    dev = config.merged_pypi_dependencies(config.environments["dev"], "linux-64")
+    plain = config.merged_pypi_dependencies(config.environments["plain"], "linux-64")
+
+    assert sorted(map(str, dev.values())) == expected
+    assert "ruff" not in plain
+
+
+@pytest.mark.parametrize(
+    "groups, message",
+    [
+        ('dev = [{include-group = "dev"}]', "cycle: dev -> dev"),
+        ('dev = [{include-group = "nope"}]', "'nope' not found"),
+        ('dev = ["not a requirement!"]', "Expected"),
+        ('dev = ["my-app[test]"]', "not found"),
+        ("dev = ['my-app[test]; os_name == \"nt\"']", "can only name extras"),
+        ('dev = ["my-app[test]>=1"]', "can only name extras"),
+        ('dev = ["my-app @ https://u:hunter2@a.com/b"]', "'my-app @ https://a.com/b'"),
+    ],
+    ids=[
+        "cycle",
+        "missing-include",
+        "invalid-requirement",
+        "missing-extra",
+        "self-reference-marker",
+        "self-reference-version",
+        "self-reference-url",
+    ],
+)
+def test_selected_dependency_group_error(
+    parser, dependency_group_manifest, groups, message
+):
+    with pytest.raises(WorkspaceParseError, match=message):
+        parser.parse(dependency_group_manifest(groups))
+
+
+def test_dependency_group_joins_feature_with_other_spelling(parser, tmp_path):
+    path = tmp_path / "pyproject.toml"
+    manifest = (
+        '[dependency-groups]\ndev-tools = ["ruff"]\ndefault = ["pytest"]\n'
+        "[tool.conda.workspace]\nchannels = []\nplatforms = ['linux-64']\n"
+        '[tool.conda.feature.dev_tools.dependencies]\nmake = "*"\n'
+        '[tool.conda.environments]\ndev = ["Dev.Tools"]\n'
+    )
+    path.write_text(manifest, encoding="utf-8")
+    config = parser.parse(path)
+    dev = config.environments["dev"]
+
+    assert dev.features == ["dev_tools"]
+    assert list(config.merged_conda_dependencies(dev)) == ["make"]
+    assert list(config.merged_pypi_dependencies(dev)) == ["pytest", "ruff"]
+
+    path.write_text(
+        manifest + '[tool.conda.feature.dev-tools.dependencies]\ncmake = "*"\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(WorkspaceParseError, match="matches several features"):
+        parser.parse(path)
+
+
+def test_dependency_groups_in_one_environment_all_apply(
+    parser, dependency_group_manifest
+):
+    path = dependency_group_manifest(
+        'dev = ["pytest>=8", "foo", "bar"]\ntest = ["pytest[x]<9", "foo>=2"]',
+        '[tool.conda.pypi-dependencies]\nbar = { path = "./bar" }',
+    )
+    config = parser.parse(path)
+    both = config.environments["both"]
+
+    merged = config.merged_pypi_dependencies(both, "linux-64")
+
+    assert sorted(map(str, merged.values())) == [
+        "bar @ ./bar",
+        "foo>=2",
+        "pytest[x]<9,>=8",
+    ]
+    assert config.resolution_work_items(both) == (
+        config.resolution_work_items(config.environments["plain"]) + 2 + 3 + 2
+    )
+
+
+def test_nested_dependency_group_includes_expand_once(
+    parser, dependency_group_manifest
+):
+    include = "{include-group = 'g%d'}"
+    levels = [f"g{i} = [{include % (i + 1)}, {include % (i + 1)}]" for i in range(40)]
+    path = dependency_group_manifest(
+        "\n".join([f"dev = [{include % 0}]", *levels, "g40 = ['pytest']"])
+    )
+    config = parser.parse(path)
+    dev = config.merged_pypi_dependencies(config.environments["dev"], "linux-64")
+    assert list(map(str, dev.values())) == ["pytest"]
+
+
+PROJECT = """
+[project]
+name = "My_App"
+dependencies = ["requests>=2", "pywin32; sys_platform == 'win32'"]
+
+[project.optional-dependencies]
+Test = ["pytest>=8", "coverage"]
+all = ["my.app[test,docs]", "requests<3"]
+docs = ["sphinx"]
+lint = ["flake8"]
+
+[dependency-groups]
+dev = ["my-app[all]", "pytest<9"]
+lint = ["ruff"]
+
+[tool.pixi.workspace]
+channels = ["conda-forge"]
+platforms = ["linux-64", "win-64"]
+
+[tool.pixi.environments]
+default = []
+test = ["test"]
+dev = ["dev"]
+lint = { features = ["lint"], no-default-feature = true }
+"""
+
+
+@pytest.mark.parametrize(
+    "environment, platform, expected",
+    [
+        ("default", "linux-64", ["requests>=2"]),
+        ("default", "win-64", ["pywin32", "requests>=2"]),
+        ("test", "linux-64", ["coverage", "pytest>=8", "requests>=2"]),
+        (
+            "dev",
+            "linux-64",
+            ["coverage", "pytest<9,>=8", "requests<3,>=2", "sphinx"],
+        ),
+        ("lint", "linux-64", ["ruff"]),
+    ],
+    ids=["default", "platform-marker", "extra", "self-reference", "group-over-extra"],
+)
+def test_project_requirements(parser, tmp_path, environment, platform, expected):
+    path = tmp_path / "pyproject.toml"
+    path.write_text(
+        PROJECT,
+        encoding="utf-8",
+    )
+    config = parser.parse(path)
+
+    merged = config.merged_pypi_dependencies(config.environments[environment], platform)
+
+    assert sorted(map(str, merged.values())) == expected
+
+
+@pytest.mark.parametrize(
+    "tables, message",
+    [
+        ('dependency-groups = ["pytest"]', "dependency-groups. must be a table"),
+        ("project.optional-dependencies = []", "dependencies. must be a table"),
+        ('project.dependencies = "requests"', "string rather than a list"),
+        ('project.dependencies = ["not a requirement!"]', "Expected"),
+        (
+            """[project]
+            name = "a"
+            dependencies = ["a[x]"]
+            optional-dependencies = { x = ["a[y]"], y = ["a[x]"] }""",
+            r"cycle: default -> a\[x\] -> a\[y\] -> a\[x\]",
+        ),
+    ],
+    ids=["groups", "extras", "string", "invalid-requirement", "extras-cycle"],
+)
+def test_python_requirements_reject_invalid_tables(parser, tmp_path, tables, message):
+    path = tmp_path / "pyproject.toml"
+    path.write_text(
+        f'{tables}\n[tool.conda.workspace]\nchannels = []\nplatforms = ["linux-64"]\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(WorkspaceParseError, match=message):
+        parser.parse(path)

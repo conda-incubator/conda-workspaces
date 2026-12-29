@@ -233,6 +233,7 @@ names. Values are either a PEP 508 version-constraint string or a
 | `tag` | string | Tag (with `git`). |
 | `rev` | string | Revision (with `git`). |
 | `url` | string | Direct package URL. |
+| `env-markers` | string | PEP 508 environment marker, e.g. `"sys_platform == 'win32'"`. |
 
 ### `[activation]`
 
@@ -561,6 +562,25 @@ The same tables are accepted under `[tool.conda.<name>]` inside a
 | `[environments]` | `[tool.conda.environments]` |
 | `[environments.<name>.target.<platform>]` | `[tool.conda.environments.<name>.target.<platform>]` |
 | `[tasks]` | `[tool.conda.tasks]` |
+
+If `[tool.conda.dependencies]` has no `python` entry,
+`[project].requires-python` is used as one.
+
+The standard Python tables also provide PyPI dependencies:
+
+- `project.dependencies` belong to the default feature, and so does an extra or
+  group named `default`.
+- An environment's `features` may name an extra from
+  `[project.optional-dependencies]` or a [PEP 735](https://peps.python.org/pep-0735/)
+  group from `[dependency-groups]`. If both exist, the group is used. Extras and
+  groups that no environment names are not read.
+
+Names are compared after normalization. `include-group` entries and references to
+the project's own extras are expanded. Version limits add to those of
+`pypi-dependencies` entries and conda dependencies for the same package. If the
+requirement or the `pypi-dependencies` entry names a path, Git repository or URL,
+the `pypi-dependencies` entry is used. A conda dependency replaces a requirement
+that names such a source or depends on the Python version.
 
 When both `conda.toml` and `pyproject.toml` exist in the same
 directory, `conda.toml` wins.  When a `pyproject.toml` contains both
