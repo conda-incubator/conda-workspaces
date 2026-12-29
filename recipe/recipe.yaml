@@ -31,7 +31,7 @@ requirements:
   run:
     - python >=${{ python_min }}
     - conda >=26.5
-    - conda-lockfiles >=0.2.1
+    - conda-lockfiles >=0.2.2
     - conda-spawn >=0.3.0
     - rich >=13.0
     - ruamel.yaml >=0.18
