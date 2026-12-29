@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
-from importlib import import_module, metadata
+from importlib import metadata
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -50,17 +50,6 @@ def execute_ship(args: argparse.Namespace, *, console: Console | None = None) ->
                 "or URL source.",
                 hints=["Package the application as a conda package and lock it first."],
             )
-    if resolved.pypi_dependencies:
-        try:
-            import_module("conda_pypi.translate").pypi_to_conda_name
-        except (ImportError, AttributeError) as exc:
-            raise CondaWorkspacesError(
-                "conda-pypi is required to check the locked PyPI requirements.",
-                hints=[
-                    "Install it with: conda install -n base conda-forge::conda-pypi"
-                ],
-            ) from exc
-
     manifest = Path(config.manifest_path)
     lock = lockfile_path(ctx)
     if not lock.is_file():

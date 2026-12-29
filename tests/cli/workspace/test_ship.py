@@ -497,21 +497,3 @@ def test_ship_reports_invalid_lock_structure(
     with pytest.raises(CondaWorkspacesError):
         execute_ship(args)
     assert calls == []
-
-
-def test_ship_requires_pypi_translation_to_check_manifest_requirements(
-    image_workspace: Callable[..., tuple[WorkspaceConfig, WorkspaceContext]],
-    record_ship_builder: Callable[..., list[list[str]]],
-    ship_args: Callable[..., argparse.Namespace],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    config, _ = image_workspace(
-        manifest_extra='\n[pypi-dependencies]\nrequests = ">=2"\n'
-    )
-    calls = record_ship_builder()
-
-    monkeypatch.setitem(sys.modules, "conda_pypi.translate", None)
-    args = ship_args(config)
-    with pytest.raises(CondaWorkspacesError, match="conda-pypi"):
-        execute_ship(args)
-    assert calls == []

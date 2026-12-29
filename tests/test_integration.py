@@ -312,16 +312,6 @@ def test_workspace_install_resolves_pypi_deps(
 ):
     """PyPI dependencies are translated via conda-pypi and reach the solver."""
     monkeypatch.delenv("CI", raising=False)
-    try:
-        from conda_pypi.translate import pypi_to_conda_name  # noqa: F401
-    except ImportError:
-        pytest.skip("conda-pypi not installed")
-
-    import importlib.util
-
-    if importlib.util.find_spec("conda_rattler_solver") is None:
-        pytest.skip("conda-rattler-solver not installed")
-
     conda_toml(PYPI_WORKSPACE_TOML)
 
     resolved_envs = []
@@ -381,11 +371,6 @@ def test_workspace_install_resolves_editable_deps(
 ):
     """Editable PyPI path deps are parsed and available in the resolved env."""
     monkeypatch.delenv("CI", raising=False)
-    try:
-        from conda_pypi.translate import pypi_to_conda_name  # noqa: F401
-    except ImportError:
-        pytest.skip("conda-pypi not installed")
-
     conda_toml(PYPI_EDITABLE_WORKSPACE_TOML)
 
     (tmp_path / "pyproject.toml").write_text(

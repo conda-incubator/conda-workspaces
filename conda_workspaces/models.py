@@ -986,12 +986,10 @@ class WorkspaceConfig:
         if not requirements and not any(dep.marker for dep in merged.values()):
             return merged
 
-        try:
-            from conda_pypi.translate import (  # type: ignore[import-untyped]
-                pypi_to_conda_name as conda_name,
-            )
-        except ImportError:
-            conda_name = canonicalize_name
+        from conda_pypi.translate import (  # type: ignore[import-untyped]
+            pypi_to_conda_name,
+        )
+
         conda_dependencies = self.merged_conda_dependencies(environment, platform)
         conda_names = {spec.name for spec in conda_dependencies.values()}
         python = conda_dependencies.get("python")
@@ -1010,7 +1008,7 @@ class WorkspaceConfig:
                 if (applied := requirement.for_platform(subdir, python))
                 and not (
                     (applied.has_source or applied.when)
-                    and conda_name(applied.name) in conda_names
+                    and pypi_to_conda_name(applied.name) in conda_names
                 )
             ],
         )
