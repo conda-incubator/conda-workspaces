@@ -8,7 +8,7 @@ when to update it.
 
 ## Prerequisites
 
-- conda (>= 26.3) with the conda-workspaces plugin installed
+- conda (>= 26.5) with the conda-workspaces plugin installed
 - A directory in which to create the workspace
 
 ## Step 1: Install creates the lockfile

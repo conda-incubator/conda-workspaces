@@ -490,7 +490,7 @@ def test_yaml_import_preserves_conda_fields_and_pypi_extras(
     "manifest_kind",
     ["environment", "anaconda-project", "conda-project"],
 )
-def test_yaml_import_rejects_pypi_markers(
+def test_yaml_import_keeps_pypi_markers(
     tmp_path: Path,
     manifest_kind: str,
 ) -> None:
@@ -518,7 +518,23 @@ def test_yaml_import_rejects_pypi_markers(
             encoding="utf-8",
         )
 
-    with pytest.raises(ValueError, match="cannot represent environment markers"):
+    imported = find_importer(path).convert(path).unwrap()
+
+    marked = {"version": ">=2", "env-markers": 'python_version < "3.13"'}
+    tables = [imported, *imported.get("feature", {}).values()]
+    found = [t["pypi-dependencies"] for t in tables if "pypi-dependencies" in t]
+    assert found == [{"secure-client": marked}]
+
+
+def test_yaml_import_rejects_conflicting_pypi_markers(tmp_path: Path) -> None:
+    path = tmp_path / "environment.yml"
+    path.write_text(
+        "name: split\ndependencies:\n  - pip:\n"
+        "      - \"numpy<2; python_version < '3.12'\"\n"
+        "      - \"numpy>=2; python_version >= '3.12'\"\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="different environment markers"):
         find_importer(path).convert(path)
 
 

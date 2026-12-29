@@ -184,16 +184,24 @@ with a warning, while local path dependencies raise an installation error.
 
 (dependency-groups)=
 
-### Dependency groups
+### Python project dependencies
 
-In a `pyproject.toml`, an environment can use the project's
+In a `pyproject.toml`, `project.dependencies` are part of the default feature.
+An environment can also use the project's optional dependencies and its
 [dependency groups](https://packaging.python.org/en/latest/specifications/dependency-groups/)
 by listing them as features:
 
 ```toml
+[project]
+name = "my-project"
+dependencies = ["requests>=2", "tomli; python_version < '3.11'"]
+
+[project.optional-dependencies]
+plot = ["matplotlib"]
+
 [dependency-groups]
 test = ["pytest>=8", "coverage[toml]"]
-dev = [{ include-group = "test" }, "ruff"]
+dev = [{ include-group = "test" }, "my-project[plot]", "ruff"]
 
 [tool.conda.workspace]
 channels = ["conda-forge"]
@@ -207,19 +215,34 @@ test = ["test"]
 dev = ["dev"]
 ```
 
-Groups that no environment lists are ignored. If a feature with the same name
-exists, the group's requirements are added to it. When an environment lists
-several groups that need the same package, all their version limits apply.
+Extras and groups that no environment lists are ignored. If a feature with the
+same name exists, the requirements are added to it. If an extra and a group share
+a name, the group is used. When several of them need the same package, all their
+version limits apply.
 
-A conda dependency or an entry in a `[pypi-dependencies]` table replaces a group
-requirement for the same package. This lets a group shared with other Python
+A conda dependency or an entry in a `[pypi-dependencies]` table replaces these
+requirements for the same package. This lets metadata shared with other Python
 tools say `numpy>=1.26` while the workspace installs a specific conda build of
 NumPy. Entries in `[pypi-dependencies]` still have to agree with the conda
 dependencies.
 
-Environment markers and references to the project itself, such as
-`my-project[test]`, are not supported in the groups an environment uses and
-raise an error.
+A reference to the project's own extras, such as `my-project[plot]`, adds the
+requirements of those extras. It does not install the project. To do that, add
+the project as a [path dependency](#pypi-dependencies).
+
+### Environment markers
+
+Markers such as `sys_platform == 'win32'` are checked for each platform the
+workspace locks. Markers on the Python version are checked against the workspace's
+`python` dependency. If both outcomes are still possible, the solver decides once
+it has picked a Python version. Only the rattler solver can do that. Others, such
+as libmamba, install the package on every Python version, and conda-workspaces
+prints a warning.
+
+conda can't solve for a package that is listed more than once with different
+conditions, such as `numpy<2; python_version < '3.12'` next to
+`numpy>=2; python_version >= '3.12'`. Narrow the `python` dependency so that only
+one applies, or add a conda dependency on the package.
 
 See the [PyPI dependencies tutorial](../tutorials/pypi-dependencies.md)
 for a full walkthrough including editable installs and troubleshooting.

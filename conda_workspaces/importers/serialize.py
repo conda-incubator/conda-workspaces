@@ -71,16 +71,10 @@ def config_to_toml(
             ),
         )
 
-    if default_feature and default_feature.pypi_dependencies:
-        doc.add(
-            "pypi-dependencies",
-            tomlkit.item(
-                {
-                    name: dependency.to_manifest_toml()
-                    for name, dependency in default_feature.pypi_dependencies.items()
-                }
-            ),
-        )
+    if default_feature and (
+        pypi_dependencies := default_feature.pypi_dependencies_for_toml()
+    ):
+        doc.add("pypi-dependencies", tomlkit.item(pypi_dependencies))
 
     if default_feature and (
         default_feature.activation_scripts or default_feature.activation_env
@@ -237,14 +231,8 @@ def _add_feature(
             ),
         )
 
-    if pypi_dependencies := feature.requirements | feature.pypi_dependencies:
-        feat_tbl.add(
-            "pypi-dependencies",
-            {
-                name: dependency.to_manifest_toml()
-                for name, dependency in pypi_dependencies.items()
-            },
-        )
+    if pypi_dependencies := feature.pypi_dependencies_for_toml():
+        feat_tbl.add("pypi-dependencies", pypi_dependencies)
 
     if feature.channels:
         feat_tbl.add(

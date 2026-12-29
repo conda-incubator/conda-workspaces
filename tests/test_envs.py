@@ -1086,6 +1086,49 @@ def test_build_pypi_specs(
     assert specs[0].get_raw_value("extras") == (pypi_dep.extras or None)
 
 
+@pytest.mark.parametrize("solver, warns", [("rattler", False), ("libmamba", True)])
+def test_build_pypi_specs_adds_condition(
+    fake_pypi_translate: None,
+    caplog: pytest.LogCaptureFixture,
+    solver: str,
+    warns: bool,
+) -> None:
+    dependency = PyPIDependency(name="tomli", spec=">=2", when="python <3.11")
+    resolved = ResolvedEnvironment(
+        name="default", pypi_dependencies={dependency.key: dependency}
+    )
+    with conda_context._override("solver", solver):
+        specs = _build_pypi_specs(resolved)
+
+    assert specs == [MatchSpec("tomli >=2", when="python <3.11")]
+    assert ("ignores environment markers" in caplog.text) is warns
+
+
+@pytest.mark.parametrize(
+    "conda, whens",
+    [
+        ({}, ("python <3.12", "python >=3.12")),
+        ({}, (None, "python <3.12")),
+        ({"numpy": MatchSpec("numpy")}, ("python <3.12",)),
+    ],
+    ids=["split", "partly-conditional", "conda-dependency"],
+)
+def test_build_pypi_specs_rejects_mixed_conditions(
+    fake_pypi_translate: None,
+    conda: dict[str, MatchSpec],
+    whens: tuple[str | None, ...],
+) -> None:
+    resolved = ResolvedEnvironment(
+        name="default",
+        conda_dependencies=conda,
+        pypi_dependencies={
+            str(when): PyPIDependency(name="numpy", when=when) for when in whens
+        },
+    )
+    with pytest.raises(SolveError, match="depend on the Python version"):
+        _build_pypi_specs(resolved)
+
+
 def test_build_pypi_specs_skips_path_deps(
     fake_pypi_translate: None,
 ) -> None:
@@ -1315,6 +1358,40 @@ def test_install_path_deps_success(
     ]
     assert conda_context.channels == ("defaults", "conda-pypi")
     assert conda_context.channel_priority == ChannelPriority.FLEXIBLE
+
+
+@pytest.mark.parametrize(
+    "when, installed",
+    [("python <3.11", False), ("python >=3.11", True)],
+    ids=["not-needed", "needed"],
+)
+def test_install_path_deps_checks_condition(
+    fake_pypi_build: tuple, tmp_path: Path, when: str, installed: bool
+) -> None:
+    """The Python in the prefix decides whether a local project is installed."""
+    prefix = tmp_path / "prefix"
+    (prefix / "conda-meta").mkdir(parents=True)
+    PrefixData(str(prefix)).insert(
+        PrefixRecord(
+            name="python",
+            version="3.12.0",
+            build="0",
+            build_number=0,
+            channel="conda-forge",
+            subdir="linux-64",
+            fn="python-3.12.0-0.conda",
+            url="https://conda.anaconda.org/conda-forge/linux-64/python-3.12.0-0.conda",
+        )
+    )
+    resolved = ResolvedEnvironment(
+        name="default",
+        pypi_dependencies={
+            "local": PyPIDependency(name="local", path="./src", when=when)
+        },
+    )
+    _install_path_deps(prefix, resolved)
+
+    assert bool(fake_pypi_build[1]) is installed
 
 
 @pytest.mark.parametrize(

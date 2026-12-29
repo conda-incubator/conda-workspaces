@@ -164,15 +164,18 @@ class ManifestImporter(ABC):
                     raise ValueError(
                         "Cannot import direct PyPI package sources safely."
                     )
-                if req.marker is not None:
+                if req.name in pypi and (
+                    req.marker or "env-markers" in str(pypi[req.name])
+                ):
                     raise ValueError(
-                        f"Cannot import PyPI dependency '{req.name}' because"
-                        " workspace manifests cannot represent environment markers."
+                        f"Cannot import '{req.name}' more than once with different"
+                        " environment markers."
                     )
                 dependency = PyPIDependency(
                     name=req.name,
                     spec=str(req.specifier),
                     extras=tuple(sorted(req.extras)),
+                    marker=str(req.marker) if req.marker else None,
                 )
                 pypi[req.name] = dependency.to_manifest_toml()
         return pypi

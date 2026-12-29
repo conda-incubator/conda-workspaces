@@ -244,11 +244,10 @@ def test_export_preserves_named_pypi_direct_urls_and_extras(
 @pytest.mark.parametrize(
     ("raw", "message"),
     [
-        ("foo>=1; python_version < '3.13'", "environment marker"),
         ("https://files.example.test/foo.whl", "invalid PyPI dependency"),
         ("-e ./foo", "invalid PyPI dependency"),
     ],
-    ids=["marker", "bare-url", "editable"],
+    ids=["bare-url", "editable"],
 )
 def test_export_rejects_unrepresentable_pypi_dependencies(
     raw: str,
@@ -543,3 +542,27 @@ def test_intersect_rows_filters_mismatches() -> None:
     }
     common = ManifestParser._intersect_rows(per_platform)
     assert common == {"a": "1"}
+
+
+def test_export_keeps_pypi_markers(
+    parsers: dict[str, ManifestParser], tmp_path: Path
+) -> None:
+    env = make_env("linux-64", pypi_specs=("foo>=1; python_version < '3.13'",))
+    parser = parsers["conda-toml"]
+
+    _, config = write_and_parse(parser, parser.export([env]), tmp_path)
+
+    dependency = config.features["default"].pypi_dependencies["foo"]
+    assert str(dependency) == 'foo>=1; python_version < "3.13"'
+
+
+def test_export_rejects_split_pypi_markers(parsers: dict[str, ManifestParser]) -> None:
+    env = make_env(
+        "linux-64",
+        pypi_specs=(
+            "foo<2; python_version < '3.13'",
+            "foo>=2; python_version >= '3.13'",
+        ),
+    )
+    with pytest.raises(ValueError, match="different environment markers"):
+        parsers["conda-toml"].export([env])

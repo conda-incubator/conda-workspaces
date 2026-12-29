@@ -763,16 +763,20 @@ class ManifestParser(ABC):
                     raise ValueError(
                         "Cannot export an invalid PyPI dependency."
                     ) from None
-                if req.marker is not None:
+                if req.name in pypi_row and (
+                    req.marker or "env-markers" in str(pypi_row[req.name])
+                ):
                     raise ValueError(
-                        f"PyPI dependency '{req.name}' has an environment marker"
-                        " that workspace manifests cannot represent."
+                        f"PyPI dependency '{req.name}' is listed more than once with"
+                        " different environment markers, which a manifest table"
+                        " cannot hold."
                     )
                 dependency = PyPIDependency(
                     name=req.name,
                     spec=str(req.specifier),
                     extras=tuple(sorted(req.extras)),
                     url=req.url,
+                    marker=str(req.marker) if req.marker else None,
                 )
                 pypi_row[req.name] = dependency.to_manifest_toml()
             per_platform_pypi[env.platform] = pypi_row

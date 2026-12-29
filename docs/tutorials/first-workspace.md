@@ -12,7 +12,7 @@ directory containing the workspace manifest is the workspace root.
 
 ## Prerequisites
 
-- conda (>= 26.3) with the conda-workspaces plugin installed
+- conda (>= 26.5) with the conda-workspaces plugin installed
 - A directory in which to create the workspace
 
 ## Create the workspace manifest

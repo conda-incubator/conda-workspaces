@@ -925,3 +925,43 @@ def test_resolve_platform_error_recognizes_excluded_custom_name(
     assert ("Unknown platform" in error.error_message) is (suggestion is not None)
     suggestions = [hint for hint in error.hints if hint.startswith("Did you mean")]
     assert suggestions == ([f"Did you mean '{suggestion}'?"] if suggestion else [])
+
+
+@pytest.mark.parametrize(
+    "marker, subdir, python, expected",
+    [
+        ("sys_platform == 'win32'", "linux-64", None, None),
+        ("sys_platform == 'win32'", "win-64", None, ""),
+        ("sys_platform != 'darwin'", "osx-arm64", None, None),
+        ("platform_machine == 'arm64'", "osx-arm64", None, ""),
+        ("platform_machine == 'AMD64'", "win-64", None, ""),
+        ("platform_machine == 'aarch64'", "linux-aarch64", None, ""),
+        ("implementation_name == 'pypy'", "linux-64", None, None),
+        ("python_version < '3.11'", "linux-64", None, "python <3.11"),
+        ("python_version >= '3.12'", "linux-64", None, "python >=3.12"),
+        ("python_version == '3.12'", "linux-64", None, "python >=3.12,<3.13"),
+        ("python_version != '3.12'", "linux-64", None, "python <3.12|>=3.13"),
+        ("python_version < '3.11'", "linux-64", "python 3.12.*", None),
+        ("python_version < '3.13'", "linux-64", "python 3.12.4", ""),
+        ("python_version < '3.13'", "linux-64", "python >=3.11", "python <3.13"),
+        (
+            "sys_platform == 'win32' or python_version < '3.11'",
+            "linux-64",
+            None,
+            "python <3.11",
+        ),
+        ("sys_platform == 'win32' or python_version < '3.11'", "win-64", None, ""),
+    ],
+)
+def test_pypi_dependency_for_platform(marker, subdir, python, expected) -> None:
+    """*expected* is None when dropped and "" when it always applies."""
+    dependency = PyPIDependency(name="foo", spec=">=1", marker=marker)
+
+    applied = dependency.for_platform(subdir, MatchSpec(python) if python else None)
+
+    if expected is None:
+        assert applied is None
+    else:
+        assert applied is not None
+        assert (applied.when or "") == expected
+        assert (applied.marker or "") == (marker if expected else "")

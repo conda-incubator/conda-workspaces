@@ -12,6 +12,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
   lists a group name in its `features` gets the group's requirements as PyPI
   dependencies, including those from `include-group`. A conda dependency on the
   same package replaces the group's requirement. (#243)
+- Read `project.dependencies` from `pyproject.toml` into the default feature, and
+  `[project.optional-dependencies]` as features of the same name, as pixi does.
+  References to the project's own extras, such as `my-project[test]`, are
+  expanded.
+- Support environment markers on PyPI dependencies, including `env-markers` in
+  `[pypi-dependencies]` tables.
+
+### Changed
+
+- Environments in a `pyproject.toml` workspace now include
+  `project.dependencies`, so existing `conda.lock` files may be out of date.
+- Require conda 26.5, and conda-rattler-solver 0.1.0 for PyPI dependencies.
 
 ## 0.14.1 — 2026-12-19
 

@@ -30,7 +30,7 @@ requirements:
     - pip
   run:
     - python >=${{ python_min }}
-    - conda >=26.3
+    - conda >=26.5
     - conda-lockfiles >=0.2.1
     - conda-spawn >=0.3.0
     - rich >=13.0
@@ -42,7 +42,7 @@ requirements:
     - backports.zstd >=1.0.0
   run_constraints:
     - conda-pypi >=0.9.0
-    - conda-rattler-solver >=0.0.6
+    - conda-rattler-solver >=0.1.0
     - conda-sboms >=0.3.0
 
 tests:
