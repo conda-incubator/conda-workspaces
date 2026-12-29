@@ -2,10 +2,10 @@
 
 # Locking and reproducible installs
 
-conda-workspaces generates a `conda.lock` file in YAML format using a
-rattler-lock-derived schema with a conda-workspaces-owned version byte.
+conda-workspaces generates a `conda.lock` file in YAML format.
 The lockfile records the resolved package inventory for every
-environment and platform that the workspace declares.
+environment and platform that the workspace declares. See the
+[`conda.lock` format](../reference/conda-lock.md) for its fields.
 
 :::{versionchanged} 0.4.0
 `conda workspace lock` now writes a single `conda.lock` that covers

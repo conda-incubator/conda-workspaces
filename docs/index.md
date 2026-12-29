@@ -233,6 +233,7 @@ reference/cli
 reference/api
 configuration
 reference/conda-toml-spec
+reference/conda-lock
 reference/archive-receipts
 reference/format-aliases
 ```

@@ -42,8 +42,7 @@ compatibility details.
 
 Out of scope: package build recipes (use `recipe.yaml`), package
 distribution metadata (`pyproject.toml` `[project]`), and lockfile
-contents (use the companion `conda.lock`, see *Lockfile relationship*
-below).
+contents (see the [`conda.lock` format](conda-lock.md)).
 
 ## File detection
 
@@ -495,18 +494,12 @@ in that request.
 ## Lockfile relationship
 
 `conda workspace lock` and `conda workspace install` produce and
-consume `conda.lock` at the workspace root. The lockfile schema is
-derived from [rattler-lock v6][rattler-lock] (the same schema
-`pixi.lock` uses) with one on-disk difference: `conda.lock` writes
-`version: 1` instead of `version: 6` so tools can identify the file as
-owned by conda-workspaces. The rest of the document,
-including `environments`, `packages`, channels, and platform package lists, is
-structure-compatible with rattler-lock v6.
+consume `conda.lock` at the workspace root. See the
+[`conda.lock` format](conda-lock.md) for its contents and how it differs
+from rattler-lock.
 
 See [Plugin format names and aliases](format-aliases.md) for the
 canonical and alias strings under which `conda.lock` is registered.
-
-[rattler-lock]: https://github.com/conda/rattler/tree/main/crates/rattler_lock
 
 ### Lockfile satisfiability check
 
