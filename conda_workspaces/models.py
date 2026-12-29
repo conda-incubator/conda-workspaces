@@ -22,7 +22,6 @@ from typing import TYPE_CHECKING, ClassVar
 from urllib.parse import unquote_to_bytes, urlsplit
 
 from packaging.markers import Marker
-from packaging.specifiers import SpecifierSet
 from packaging.utils import canonicalize_name
 
 if TYPE_CHECKING:
@@ -33,6 +32,7 @@ if TYPE_CHECKING:
 
 from conda.base.constants import KNOWN_SUBDIRS
 from conda.base.context import context as conda_context
+from conda.common.path import url_to_path
 from conda.models.channel import Channel
 from conda.models.match_spec import MatchSpec
 from conda.models.version import VersionSpec
@@ -349,14 +349,33 @@ class PyPIDependency:
     marker: str | None = None
     when: str | None = None
 
+    def __post_init__(self) -> None:
+        # conda only accepts lowercase extras, and Python treats spellings alike.
+        extras = {canonicalize_name(extra) for extra in self.extras}
+        object.__setattr__(self, "extras", tuple(sorted(extras)))
+        # "*" after a name would turn it into a pattern in a conda MatchSpec.
+        if self.spec == "*":
+            object.__setattr__(self, "spec", "")
+
     @classmethod
     def from_requirement(cls, requirement: Requirement) -> PyPIDependency:
-        """Convert a parsed PEP 508 requirement."""
+        """Convert a parsed PEP 508 requirement.
+
+        Local directories, written as a path or a ``file://`` URL, become *path*
+        so that they are installed. A URL with a fragment stays a URL because
+        the fragment can select a subdirectory.
+        """
+        url, path = requirement.url, None
+        if url and "://" not in url:
+            url, path = None, url
+        elif url and url.startswith("file://") and "#" not in url:
+            url, path = None, url_to_path(url)
         return cls(
             name=requirement.name,
             spec=str(requirement.specifier),
-            extras=tuple(sorted(requirement.extras)),
-            url=requirement.url,
+            extras=tuple(requirement.extras),
+            path=path,
+            url=url,
             marker=str(requirement.marker) if requirement.marker else None,
         )
 
@@ -377,6 +396,11 @@ class PyPIDependency:
     def key(self) -> str:
         """Return a key that keeps requirements with different markers apart."""
         return f"{self.name}; {self.marker}" if self.marker else self.name
+
+    @property
+    def has_source(self) -> bool:
+        """Return whether the package comes from a path, Git repository or URL."""
+        return bool(self.path or self.git or self.url)
 
     def __str__(self) -> str:
         if self.marker:
@@ -413,12 +437,43 @@ class PyPIDependency:
 
     def combined(self, other: PyPIDependency) -> PyPIDependency:
         """Return this requirement with the limits and extras of *other* added."""
+        limits = {
+            limit.strip()
+            for spec in (self.spec, other.spec)
+            for limit in spec.split(",")
+        }
         return replace(
             self,
-            spec=str(SpecifierSet(self.spec) & SpecifierSet(other.spec)),
-            extras=tuple(sorted({*self.extras, *other.extras})),
+            spec=",".join(sorted(limits - {""})),
+            extras=(*self.extras, *other.extras),
+            path=self.path or other.path,
             url=self.url or other.url,
         )
+
+    @staticmethod
+    def add_shared(
+        entries: dict[str, PyPIDependency], shared: Iterable[PyPIDependency]
+    ) -> dict[str, PyPIDependency]:
+        """Return manifest *entries* with *shared* requirements added.
+
+        Version limits and extras for one package add up. Sources cannot, so
+        the manifest entry wins if either of the two names a source.
+        """
+        merged = dict(entries)
+        names = {canonicalize_name(name): name for name in entries}
+        for requirement in shared:
+            key = names.get(requirement.name, requirement.key)
+            if key in entries:
+                entry = merged[key]
+                if entry.has_source or requirement.has_source:
+                    continue
+                if (entry.marker, entry.when) != (requirement.marker, requirement.when):
+                    # Keep both, so that callers report limits conda cannot add up.
+                    requirement = replace(requirement, name=entry.name)
+                    key = f"{requirement.name}; {requirement.marker}"
+            seen = merged.get(key)
+            merged[key] = seen.combined(requirement) if seen else requirement
+        return merged
 
     @staticmethod
     @lru_cache
@@ -517,8 +572,7 @@ class Feature:
 
     *requirements* come from standard Python metadata such as
     ``[dependency-groups]``, keyed by :attr:`PyPIDependency.key`. Other tools
-    share them, so they add up across features and give way to dependencies
-    declared for the workspace.
+    share them, so their limits add to those declared for the workspace.
     """
 
     DEFAULT_NAME: ClassVar[str] = "default"
@@ -547,9 +601,11 @@ class Feature:
 
     def pypi_table(self) -> dict[str, object]:
         """Return *requirements* and PyPI dependencies as one manifest table."""
-        explicit = {canonicalize_name(name) for name in self.pypi_dependencies}
-        shared = [r for r in self.requirements.values() if r.name not in explicit]
-        return PyPIDependency.to_table([*shared, *self.pypi_dependencies.values()])
+        return PyPIDependency.to_table(
+            PyPIDependency.add_shared(
+                self.pypi_dependencies, self.requirements.values()
+            ).values()
+        )
 
 
 @dataclass
@@ -907,8 +963,8 @@ class WorkspaceConfig:
 
         Environment markers are applied for *platform*, or for the current
         platform when it is not given.
-        Feature *requirements* for one package are combined. They are left out
-        when a conda or PyPI dependency already provides the package.
+        Feature *requirements* add their limits. A conda dependency replaces one
+        with a source or a condition on the Python version.
         """
         merged: dict[str, PyPIDependency] = {}
         platform_keys = self.target_platform_keys(platform)
@@ -945,17 +1001,18 @@ class WorkspaceConfig:
             for name, dependency in merged.items()
             if (applied := dependency.for_platform(subdir, python))
         }
-        explicit = {canonicalize_name(name) for name in resolved}
-        for requirement in requirements:
-            if (
-                requirement.name in explicit
-                or conda_name(requirement.name) in conda_names
-                or (applied := requirement.for_platform(subdir, python)) is None
-            ):
-                continue
-            seen = resolved.get(applied.key)
-            resolved[applied.key] = seen.combined(applied) if seen else applied
-        return resolved
+        return PyPIDependency.add_shared(
+            resolved,
+            [
+                applied
+                for requirement in requirements
+                if (applied := requirement.for_platform(subdir, python))
+                and not (
+                    (applied.has_source or applied.when)
+                    and conda_name(applied.name) in conda_names
+                )
+            ],
+        )
 
     def merged_system_requirements(
         self,

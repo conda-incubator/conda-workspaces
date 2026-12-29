@@ -317,13 +317,21 @@ def dependency_group_manifest(tmp_path):
         ),
         (
             'dev = ["my.py<1", "ruff"]',
-            '[tool.conda.feature.dev.pypi-dependencies]\nmy_py = ">=1"',
-            ["my_py>=1", "ruff"],
+            '[tool.conda.feature.dev.pypi-dependencies]\nmy_py = ">=0.5"',
+            ["my_py<1,>=0.5", "ruff"],
         ),
         (
-            'dev = ["pytest>=8", "torch>=2", "ruff"]',
+            'dev = ["foo[a]>=2", "bar>=1", "baz @ ./baz", "ruff"]',
+            (
+                '[tool.conda.pypi-dependencies]\nfoo = "*"\nbaz = ">=3"\n'
+                'bar = { path = "./bar" }'
+            ),
+            ["bar @ ./bar", "baz>=3", "foo[a]>=2", "ruff"],
+        ),
+        (
+            'dev = ["pytest>=7", "torch @ https://example.com/torch.whl", "ruff"]',
             '[tool.conda.dependencies]\npytest = "7.4.*"\npytorch = "*"',
-            ["ruff"],
+            ["pytest>=7", "ruff"],
         ),
         (
             'dev = ["ruff"]',
@@ -347,16 +355,29 @@ def dependency_group_manifest(tmp_path):
             '[tool.conda.dependencies]\npython = "3.13.*"',
             ["numpy>=2"],
         ),
+        (
+            """dev = [
+                "foo>=2; python_version < '3.11'",
+                "bar>=2; python_version < '3.11'",
+            ]""",
+            (
+                '[tool.conda.dependencies]\nbar = "*"\n'
+                '[tool.conda.pypi-dependencies]\nFoo = ">=1"'
+            ),
+            ["Foo>=1", 'Foo>=2; python_version < "3.11"'],
+        ),
     ],
     ids=[
         "simple",
         "include-merges-repeats",
-        "explicit-pypi-table-wins",
-        "conda-dependency-wins",
+        "adds-to-pypi-table",
+        "pypi-table-source-wins",
+        "conda-dependency-replaces-source",
         "conda-keeps-explicit-pypi-table",
         "unselected-group-ignored",
         "markers",
         "marker-settled-by-python",
+        "marker-adds-to-pypi-table-but-not-to-conda",
     ],
 )
 def test_selected_dependency_group(
@@ -378,7 +399,9 @@ def test_selected_dependency_group(
         ('dev = [{include-group = "nope"}]', "'nope' not found"),
         ('dev = ["not a requirement!"]', "Expected"),
         ('dev = ["my-app[test]"]', "not found"),
-        ("dev = ['my-app[test]; os_name == \"nt\"']", "cannot have an environment"),
+        ("dev = ['my-app[test]; os_name == \"nt\"']", "can only name extras"),
+        ('dev = ["my-app[test]>=1"]', "can only name extras"),
+        ('dev = ["my-app @ https://u:hunter2@a.com/b"]', "'my-app @ https://a.com/b'"),
     ],
     ids=[
         "cycle",
@@ -386,6 +409,8 @@ def test_selected_dependency_group(
         "invalid-requirement",
         "missing-extra",
         "self-reference-marker",
+        "self-reference-version",
+        "self-reference-url",
     ],
 )
 def test_selected_dependency_group_error(
@@ -393,6 +418,30 @@ def test_selected_dependency_group_error(
 ):
     with pytest.raises(WorkspaceParseError, match=message):
         parser.parse(dependency_group_manifest(groups))
+
+
+def test_dependency_group_joins_feature_with_other_spelling(parser, tmp_path):
+    path = tmp_path / "pyproject.toml"
+    manifest = (
+        '[dependency-groups]\ndev-tools = ["ruff"]\ndefault = ["pytest"]\n'
+        "[tool.conda.workspace]\nchannels = []\nplatforms = ['linux-64']\n"
+        '[tool.conda.feature.dev_tools.dependencies]\nmake = "*"\n'
+        '[tool.conda.environments]\ndev = ["Dev.Tools"]\n'
+    )
+    path.write_text(manifest, encoding="utf-8")
+    config = parser.parse(path)
+    dev = config.environments["dev"]
+
+    assert dev.features == ["dev_tools"]
+    assert list(config.merged_conda_dependencies(dev)) == ["make"]
+    assert list(config.merged_pypi_dependencies(dev)) == ["pytest", "ruff"]
+
+    path.write_text(
+        manifest + '[tool.conda.feature.dev-tools.dependencies]\ncmake = "*"\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(WorkspaceParseError, match="matches several features"):
+        parser.parse(path)
 
 
 def test_dependency_groups_in_one_environment_all_apply(

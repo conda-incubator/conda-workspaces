@@ -540,16 +540,19 @@ The same tables are accepted under `[tool.conda.<name>]` inside a
 
 The standard Python tables also provide PyPI dependencies:
 
-- `project.dependencies` belong to the default feature.
+- `project.dependencies` belong to the default feature, and so does an extra or
+  group named `default`.
 - An environment's `features` may name an extra from
   `[project.optional-dependencies]` or a [PEP 735](https://peps.python.org/pep-0735/)
   group from `[dependency-groups]`. If both exist, the group is used. Extras and
   groups that no environment names are not read.
 
 Names are compared after normalization. `include-group` entries and references to
-the project's own extras are expanded. Limits from several sources in one
-environment are combined. A conda dependency or a `pypi-dependencies` entry for
-the same package takes precedence.
+the project's own extras are expanded. Version limits add to those of
+`pypi-dependencies` entries and conda dependencies for the same package. If the
+requirement or the `pypi-dependencies` entry names a path, Git repository or URL,
+the `pypi-dependencies` entry is used. A conda dependency replaces a requirement
+that names such a source or depends on the Python version.
 
 When both `conda.toml` and `pyproject.toml` exist in the same
 directory, `conda.toml` wins.  When a `pyproject.toml` contains both
