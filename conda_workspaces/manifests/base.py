@@ -751,7 +751,7 @@ class ManifestParser(ABC):
             per_platform_conda[env.platform] = conda_row
 
             pypi_row: dict[str, Any] = {}
-            pypi: dict[str, PyPIDependency] = {}
+            pypi: list[PyPIDependency] = []
             for raw in env.external_packages.get("pip", []):
                 try:
                     req = Requirement(raw)
@@ -764,9 +764,10 @@ class ManifestParser(ABC):
                     raise ValueError(
                         "Cannot export an invalid PyPI dependency."
                     ) from None
-                dependency = PyPIDependency.from_requirement(req)
-                pypi[dependency.key] = dependency
-            pypi_row |= PyPIDependency.to_table(pypi.values())
+                pypi.append(PyPIDependency.from_requirement(req))
+            pypi_row |= PyPIDependency.to_table(
+                PyPIDependency.add_shared({}, pypi).values()
+            )
             per_platform_pypi[env.platform] = pypi_row
 
         common_conda = cls._intersect_rows(per_platform_conda)

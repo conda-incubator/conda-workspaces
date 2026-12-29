@@ -9,6 +9,7 @@ tables in order:
 
 from __future__ import annotations
 
+import re
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -352,7 +353,7 @@ class PyprojectTomlParser(ManifestParser):
                     # conda-pypi needs the dots of names that it has no mapping for.
                     dependency = replace(
                         PyPIDependency.from_requirement(requirement),
-                        name=requirement.name.lower().replace("_", "-"),
+                        name=re.sub("[-_]+", "-", requirement.name).lower(),
                     )
                     seen = feature.requirements.get(dependency.key)
                     feature.requirements[dependency.key] = (

@@ -540,6 +540,18 @@ def test_yaml_import_rejects_conflicting_pypi_markers(tmp_path: Path) -> None:
         find_importer(path).convert(path)
 
 
+def test_yaml_import_adds_up_repeated_pypi_limits(tmp_path: Path) -> None:
+    path = tmp_path / "environment.yml"
+    path.write_text(
+        "name: x\ndependencies:\n  - pip:\n      - PyYAML>=6\n      - pyyaml<7\n",
+        encoding="utf-8",
+    )
+
+    imported = find_importer(path).convert(path).unwrap()
+
+    assert imported["pypi-dependencies"] == {"PyYAML": {"version": "<7,>=6"}}
+
+
 def test_environment_yml_import_preserves_safe_direct_conda_source(
     tmp_path: Path,
 ) -> None:

@@ -505,9 +505,9 @@ def dependency_group_manifest(tmp_path):
             ["Foo>=1", 'Foo>=2; python_version < "3.11"'],
         ),
         (
-            'dev = ["Backports.zstd>=1", "backports-zstd<2", "jaraco.classes<4"]',
+            'dev = ["Back__ports.zstd>=1", "back-ports-zstd<2", "jaraco.classes<4"]',
             '[tool.conda.pypi-dependencies]\n"Jaraco.Classes" = ">=3"',
-            ["Jaraco.Classes<4,>=3", "backports.zstd<2,>=1"],
+            ["Jaraco.Classes<4,>=3", "back-ports.zstd<2,>=1"],
         ),
     ],
     ids=[
