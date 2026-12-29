@@ -174,7 +174,7 @@ class PyprojectTomlParser(ManifestParser):
             project.get("dependencies") if isinstance(project, Mapping) else None
         )
         if isinstance(raw_dependencies, list):
-            project_dependencies: set[PyPIDependency] = set()
+            project_dependencies: set[tuple[object, ...]] = set()
             for raw in raw_dependencies:
                 if not isinstance(raw, str):
                     continue
@@ -183,16 +183,18 @@ class PyprojectTomlParser(ManifestParser):
                 except InvalidRequirement:
                     continue
                 project_dependencies.add(
-                    PyPIDependency(
-                        name=normalize_package_name(requirement.name),
-                        spec=str(requirement.specifier) or "*",
-                        extras=tuple(requirement.extras),
-                        url=requirement.url,
-                        marker=(
-                            str(requirement.marker)
-                            if requirement.marker is not None
-                            else None
-                        ),
+                    self._dependency_key(
+                        PyPIDependency(
+                            name=normalize_package_name(requirement.name),
+                            spec=str(requirement.specifier) or "*",
+                            extras=tuple(requirement.extras),
+                            url=requirement.url,
+                            marker=(
+                                str(requirement.marker)
+                                if requirement.marker is not None
+                                else None
+                            ),
+                        )
                     )
                 )
             containers: list[Any] = [exported_conda]
@@ -210,7 +212,7 @@ class PyprojectTomlParser(ManifestParser):
                     dependency = parse_pypi_dependencies({normalized: table[name]})[
                         normalized
                     ]
-                    if dependency in project_dependencies:
+                    if self._dependency_key(dependency) in project_dependencies:
                         del table[name]
                 if not table:
                     del container["pypi-dependencies"]
@@ -795,6 +797,34 @@ class PyprojectTomlParser(ManifestParser):
                 return ("git", dependency.url.removeprefix("git+"), None, None, None)
             return ("url", dependency.url)
         return None
+
+    @staticmethod
+    def _dependency_key(dependency: PyPIDependency) -> tuple[object, ...]:
+        if dependency.spec and dependency.spec != "*":
+            try:
+                spec = str(SpecifierSet(dependency.spec))
+            except InvalidSpecifier:
+                spec = dependency.spec
+        else:
+            spec = ""
+        source = PyprojectTomlParser._direct_source(dependency)
+        if source is not None and source[0] == "url":
+            url = str(source[1])
+            split = urlsplit(url)
+            if not split.scheme:
+                source = ("path", os.path.normcase(os.path.normpath(url)))
+            elif split.scheme == "file" and split.netloc in ("", "localhost"):
+                source = (
+                    "path",
+                    os.path.normcase(os.path.normpath(url2pathname(split.path))),
+                )
+        return (
+            normalize_package_name(dependency.name),
+            spec,
+            tuple(sorted(dependency.extras)),
+            source,
+            dependency.marker,
+        )
 
     @staticmethod
     def _specifier_set(spec: str) -> SpecifierSet:

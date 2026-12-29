@@ -349,7 +349,7 @@ class PyPIDependency:
     marker: str | None = None
 
     def __post_init__(self) -> None:
-        extras = dict.fromkeys(normalize_package_name(extra) for extra in self.extras)
+        extras = sorted({normalize_package_name(extra) for extra in self.extras})
         object.__setattr__(self, "extras", tuple(extras))
 
     def __str__(self) -> str:

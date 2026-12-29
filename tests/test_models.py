@@ -70,6 +70,12 @@ def test_pypi_dep_str(name, spec, expected):
     assert str(dep) == expected
 
 
+def test_pypi_dependency_sorts_and_normalizes_extras() -> None:
+    dependency = PyPIDependency(name="pkg", extras=("TOML", "Http2", "toml"))
+
+    assert dependency.extras == ("http2", "toml")
+
+
 @pytest.mark.parametrize(
     ("field", "value"),
     [

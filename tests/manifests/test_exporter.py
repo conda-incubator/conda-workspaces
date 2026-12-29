@@ -539,6 +539,38 @@ workspace = {name = "stale", channels = ["conda-forge"], platforms = ["linux-64"
     }
 
 
+def test_pyproject_merge_export_dedups_project_dependency_equivalents(
+    parsers: dict[str, ManifestParser],
+) -> None:
+    existing = """\
+[project]
+name = "pkg"
+dependencies = [
+    "pkg[a,b]>=2,<3",
+    "extra-only[foo]",
+    "local[qux] @ ./local",
+]
+
+[tool.conda]
+workspace = {name = "pkg", channels = ["conda-forge"], platforms = ["linux-64"]}
+"""
+    exported = """\
+[tool.conda]
+workspace = {name = "default", channels = ["conda-forge"], platforms = ["linux-64"]}
+
+[tool.conda.pypi-dependencies]
+pkg = {version = ">=2,<3", extras = ["b", "a"]}
+extra-only = {extras = ["foo"]}
+local = {path = "./local", extras = ["qux"]}
+"""
+    parser = parsers["pyproject-toml"]
+
+    merged = parser.merge_export_text(existing, exported)
+    data = tomlkit.loads(merged).unwrap()
+
+    assert "pypi-dependencies" not in data["tool"]["conda"]
+
+
 def test_export_handles_wildcard_pypi_spec(
     parsers: dict[str, ManifestParser],
 ) -> None:
