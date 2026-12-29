@@ -571,6 +571,176 @@ local = {path = "./local", extras = ["qux"]}
     assert "pypi-dependencies" not in data["tool"]["conda"]
 
 
+def test_pyproject_merge_export_returns_exported_without_tool_conda(
+    parsers: dict[str, ManifestParser],
+) -> None:
+    parser = parsers["pyproject-toml"]
+    existing = '[project]\nname = "pkg"\n'
+    exported = "[tool.ruff]\nline-length = 100\n"
+
+    assert parser.merge_export_text(existing, exported) == exported
+
+
+@pytest.mark.parametrize(
+    ("existing", "expected_pypi"),
+    [
+        pytest.param(
+            'project = "bad"\n',
+            {"requests": ">=2", "httpx": ">=0.27"},
+            id="non-table-project",
+        ),
+        pytest.param(
+            """\
+[project]
+name = "pkg"
+dependencies = [1, "pytest >>> 8", "requests>=2"]
+""",
+            {"httpx": ">=0.27"},
+            id="skips-non-string-and-invalid-project-dependencies",
+        ),
+        pytest.param(
+            """\
+[project]
+name = "pkg"
+dependencies = ["requests>=2; python_version >= '3.11'"]
+""",
+            {"requests": ">=2", "httpx": ">=0.27"},
+            id="marker-must-match",
+        ),
+    ],
+)
+def test_pyproject_merge_export_filters_project_dependencies(
+    parsers: dict[str, ManifestParser],
+    existing: str,
+    expected_pypi: dict[str, str],
+) -> None:
+    parser = parsers["pyproject-toml"]
+    exported = """\
+[tool.conda.pypi-dependencies]
+requests = ">=2"
+httpx = ">=0.27"
+"""
+
+    merged = parser.merge_export_text(existing, exported)
+    data = tomlkit.loads(merged).unwrap()
+
+    assert data["tool"]["conda"]["pypi-dependencies"] == expected_pypi
+
+
+def test_pyproject_merge_export_cleans_up_empty_target_tables(
+    parsers: dict[str, ManifestParser],
+) -> None:
+    existing = """\
+[project]
+name = "pkg"
+dependencies = ["requests>=2", "numpy>=1"]
+"""
+    exported = """\
+[tool.conda]
+workspace = {name = "default", channels = ["conda-forge"], platforms = ["linux-64"]}
+
+[tool.conda.target.linux-64.pypi-dependencies]
+requests = ">=2"
+
+[tool.conda.target.osx-64.pypi-dependencies]
+numpy = ">=1"
+"""
+    parser = parsers["pyproject-toml"]
+
+    merged = parser.merge_export_text(existing, exported)
+    data = tomlkit.loads(merged).unwrap()
+
+    assert "target" not in data["tool"]["conda"]
+    assert "pypi-dependencies" not in data["tool"]["conda"]
+
+
+def test_pyproject_merge_export_keeps_non_table_target_entries(
+    parsers: dict[str, ManifestParser],
+) -> None:
+    existing = """\
+[project]
+name = "pkg"
+dependencies = ["requests>=2"]
+"""
+    exported = """\
+[tool.conda]
+workspace = {name = "default", channels = ["conda-forge"], platforms = ["linux-64"]}
+
+[tool.conda.target]
+bad = "value"
+
+[tool.conda.target.linux-64]
+pypi-dependencies = "not-a-table"
+
+[tool.conda.target.osx-64.pypi-dependencies]
+
+[tool.conda.target.win-64.pypi-dependencies]
+requests = ">=2"
+"""
+    parser = parsers["pyproject-toml"]
+
+    merged = parser.merge_export_text(existing, exported)
+    data = tomlkit.loads(merged).unwrap()
+
+    target = data["tool"]["conda"]["target"]
+    assert target["bad"] == "value"
+    assert target["linux-64"]["pypi-dependencies"] == "not-a-table"
+    assert "osx-64" not in target
+    assert "win-64" not in target
+
+
+@pytest.mark.parametrize("scheme", ["relative", "file", "remote"])
+def test_pyproject_merge_export_dedups_url_dependency_forms(
+    parsers: dict[str, ManifestParser],
+    tmp_path: Path,
+    scheme: str,
+) -> None:
+    if scheme == "relative":
+        requirement = "local @ ./local"
+        exported_url = "./local"
+    elif scheme == "file":
+        local_uri = tmp_path / "local"
+        requirement = f"local @ {local_uri.as_uri()}"
+        exported_url = local_uri.as_uri()
+    else:
+        requirement = "local @ https://example.com/pkg.whl"
+        exported_url = "https://example.com/pkg.whl"
+    existing = f'[project]\nname = "pkg"\ndependencies = ["{requirement}"]\n'
+    exported = f"""\
+[tool.conda]
+workspace = {{name = "default", channels = ["conda-forge"], platforms = ["linux-64"]}}
+
+[tool.conda.pypi-dependencies]
+local = {{ url = "{exported_url}" }}
+"""
+    parser = parsers["pyproject-toml"]
+
+    merged = parser.merge_export_text(existing, exported)
+    data = tomlkit.loads(merged).unwrap()
+
+    assert "pypi-dependencies" not in data["tool"]["conda"]
+
+
+def test_pyproject_merge_export_handles_invalid_exported_specifier(
+    parsers: dict[str, ManifestParser],
+) -> None:
+    existing = """\
+[project]
+name = "pkg"
+dependencies = ["requests>=2"]
+"""
+    exported = """\
+[tool.conda.pypi-dependencies]
+requests = "6.*"
+"""
+    parser = parsers["pyproject-toml"]
+
+    merged = parser.merge_export_text(existing, exported)
+    data = tomlkit.loads(merged).unwrap()
+
+    assert data["tool"]["conda"]["pypi-dependencies"] == {"requests": "6.*"}
+
+
 def test_export_handles_wildcard_pypi_spec(
     parsers: dict[str, ManifestParser],
 ) -> None:

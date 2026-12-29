@@ -879,17 +879,12 @@ class PyprojectTomlParser(ManifestParser):
                     )
             direct_source = existing_source or dependency_source
             if direct_source is not None and direct_source[0] == "git":
-                if source_dependency.git is not None:
-                    source_dependency = replace(
-                        source_dependency,
-                        git=source_dependency.git.removeprefix("git+"),
-                    )
-                elif source_dependency.url is not None:
-                    source_dependency = replace(
-                        source_dependency,
-                        git=source_dependency.url.removeprefix("git+"),
-                        url=None,
-                    )
+                git = source_dependency.git or source_dependency.url or ""
+                source_dependency = replace(
+                    source_dependency,
+                    git=git.removeprefix("git+"),
+                    url=None,
+                )
             dependencies[existing_key] = replace(
                 source_dependency, extras=extras, marker=marker
             )

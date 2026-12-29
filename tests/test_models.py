@@ -70,6 +70,34 @@ def test_pypi_dep_str(name, spec, expected):
     assert str(dep) == expected
 
 
+@pytest.mark.parametrize(
+    ("dependency", "expected"),
+    [
+        pytest.param(
+            PyPIDependency(
+                name="requests",
+                spec=">=2",
+                marker="python_version >= '3.11'",
+            ),
+            "requests>=2; python_version >= '3.11'",
+            id="spec-with-marker",
+        ),
+        pytest.param(
+            PyPIDependency(
+                name="pkg",
+                extras=("TOML",),
+                spec=">=1",
+                marker="sys_platform == 'win32'",
+            ),
+            "pkg[toml]>=1; sys_platform == 'win32'",
+            id="extras-with-marker",
+        ),
+    ],
+)
+def test_pypi_dep_str_with_marker(dependency, expected):
+    assert str(dependency) == expected
+
+
 def test_pypi_dependency_sorts_and_normalizes_extras() -> None:
     dependency = PyPIDependency(name="pkg", extras=("TOML", "Http2", "toml"))
 
@@ -109,6 +137,28 @@ def test_pypi_dependency_rejects_credentials_without_echoing(
 
     assert "LEAKME" not in str(caught.value)
     assert "LEAKME" not in str(dependency.redacted())
+
+
+def test_pypi_dependency_redacts_marker() -> None:
+    safe = PyPIDependency(name="pkg", marker="python_version >= '3.11'")
+    assert safe.redacted() == safe
+
+    risky = PyPIDependency(
+        name="pkg",
+        marker="https://user:secret@example.com/pkg.whl",
+    )
+    redacted = risky.redacted()
+
+    assert redacted.marker is not None
+    assert "secret" not in redacted.marker
+    assert redacted.marker != risky.marker
+
+
+def test_pypi_dependency_to_manifest_toml_rejects_marker() -> None:
+    dependency = PyPIDependency(name="pytest", marker="python_version >= '3.11'")
+
+    with pytest.raises(ValueError, match="environment marker"):
+        dependency.to_manifest_toml()
 
 
 @pytest.mark.parametrize(
@@ -665,6 +715,27 @@ def test_config_resolve_features_by_normalized_name():
     features = config.resolve_features(config.environments["tools"])
 
     assert [feature.name for feature in features] == ["default", "dev_tools"]
+
+
+def test_config_resolve_features_rejects_target_marker_dependency():
+    feature = Feature(
+        name="dev",
+        target_pypi_dependencies={
+            "linux-64": {
+                "pytest": PyPIDependency(
+                    name="pytest",
+                    marker="python_version >= '3.11'",
+                )
+            }
+        },
+    )
+    config = WorkspaceConfig(
+        features={"default": Feature(name="default"), "dev": feature},
+        environments={"dev": Environment(name="dev", features=["dev"])},
+    )
+
+    with pytest.raises(WorkspaceParseError, match="marker"):
+        config.resolve_features(config.environments["dev"])
 
 
 def test_config_resolve_features_ambiguous_normalized_name():

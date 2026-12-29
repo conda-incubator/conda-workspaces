@@ -752,6 +752,38 @@ def test_apply_conda_overrides_merges_versions_and_extras(
     assert spec.get_raw_value("channel").canonical_name == "conda-forge"
 
 
+def test_apply_conda_overrides_preserves_conda_version_without_pypi_spec(
+    fake_pypi_translate,
+) -> None:
+    fake_pypi_translate()
+    resolved = ResolvedEnvironment(
+        name="default",
+        conda_dependencies={"numpy": MatchSpec("numpy >=1")},
+        pypi_dependencies={"numpy": PyPIDependency(name="numpy")},
+    )
+
+    resolved.apply_conda_overrides()
+
+    assert resolved.pypi_dependencies == {}
+    assert str(resolved.conda_dependencies["numpy"].version) == ">=1"
+
+
+def test_apply_conda_overrides_uses_pypi_version_without_conda_version(
+    fake_pypi_translate,
+) -> None:
+    fake_pypi_translate()
+    resolved = ResolvedEnvironment(
+        name="default",
+        conda_dependencies={"numpy": MatchSpec("numpy")},
+        pypi_dependencies={"numpy": PyPIDependency(name="numpy", spec=">=2")},
+    )
+
+    resolved.apply_conda_overrides()
+
+    assert resolved.pypi_dependencies == {}
+    assert str(resolved.conda_dependencies["numpy"].version) == ">=2"
+
+
 @pytest.mark.parametrize(
     ("pypi_spec", "matching", "non_matching"),
     [
