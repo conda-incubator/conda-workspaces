@@ -17,6 +17,7 @@ from packaging.dependency_groups import (
     DependencyGroupInclude,
     DependencyGroupResolver,
 )
+from packaging.specifiers import SpecifierSet
 from packaging.utils import canonicalize_name
 
 from ..exceptions import (
@@ -226,12 +227,6 @@ class PyprojectTomlParser(ManifestParser):
         self.add_python_requirements(config, data, path)
         return config
 
-    def requires_python(self, data: dict[str, Any]) -> MatchSpec | None:
-        """Return ``project.requires-python`` as a conda dependency."""
-        version = data.get("project", {}).get("requires-python")
-        # MatchSpec(version=...) misreads "==3.11.*" and rejects spaces.
-        return MatchSpec(f"python {version}") if version else None
-
     def add_python_requirements(
         self,
         config: WorkspaceConfig,
@@ -260,10 +255,12 @@ class PyprojectTomlParser(ManifestParser):
         groups, extras = tables.values()
         default = Feature.DEFAULT_NAME
         conda_dependencies = config.features[default].conda_dependencies
-        if "python" not in conda_dependencies and (
-            python := self.requires_python(data)
-        ):
-            conda_dependencies["python"] = python
+        version = data.get("project", {}).get("requires-python")
+        if version and "python" not in conda_dependencies:
+            # conda reads some invalid values, such as "3", as a version to match.
+            SpecifierSet(str(version))
+            # MatchSpec(version=...) misreads "==3.11.*" and rejects spaces.
+            conda_dependencies["python"] = MatchSpec(f"python {version}")
         try:
             # Extras have the same shape as groups, so one resolver reads both.
             group_resolver = DependencyGroupResolver(groups)
