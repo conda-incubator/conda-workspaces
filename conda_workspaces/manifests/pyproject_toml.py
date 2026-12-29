@@ -759,7 +759,7 @@ class PyprojectTomlParser(ManifestParser):
             url=url_value,
             marker=str(requirement.marker) if requirement.marker is not None else None,
         )
-        if dependency.redacted() != dependency:
+        if url_value is not None and dependency.redacted() != dependency:
             raise WorkspaceParseError(
                 path,
                 f"{context} requirement '{dependency.name}' has a"

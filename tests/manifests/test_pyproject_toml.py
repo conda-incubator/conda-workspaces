@@ -834,6 +834,7 @@ default = ["pytest>=9"]
     "requirement, expected_path, expected_url",
     [
         ("local-rel @ ./local", "./local", None),
+        ("local-t @ ./t/local", "./t/local", None),
         ("remote @ https://example.com/pkg.whl", None, "https://example.com/pkg.whl"),
         (
             "vcs @ git+https://example.com/repo.git",
@@ -841,7 +842,7 @@ default = ["pytest>=9"]
             "git+https://example.com/repo.git",
         ),
     ],
-    ids=["relative-path", "remote-url", "git-url"],
+    ids=["relative-path", "token-like-path", "remote-url", "git-url"],
 )
 def test_parse_direct_reference_sources(
     parser, tmp_path, requirement, expected_path, expected_url
