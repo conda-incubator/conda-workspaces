@@ -1614,3 +1614,33 @@ dev = ["pkg @ a"]
 
     dependency = parser.parse(path).features["dev"].pypi_dependencies["pkg"]
     assert dependency.path == "./a"
+
+
+@pytest.mark.parametrize("scheme", ["relative", "file"])
+def test_parse_merges_equivalent_url_and_path_sources(parser, tmp_path, scheme):
+    if scheme == "relative":
+        feature_value = '{ url = "./a" }'
+        requirement = "pkg @ a"
+        expected_url = "./a"
+    else:
+        local_path = tmp_path / "a"
+        feature_value = f'{{ url = "{local_path.as_uri()}" }}'
+        requirement = f"pkg @ {local_path.as_uri()}"
+        expected_url = local_path.as_uri()
+    content = f"""\
+[tool.conda.workspace]
+channels = ["conda-forge"]
+platforms = ["linux-64"]
+
+[tool.conda.feature.dev.pypi-dependencies]
+pkg = {feature_value}
+
+[dependency-groups]
+dev = ["{requirement}"]
+"""
+    path = tmp_path / "pyproject.toml"
+    path.write_text(content, encoding="utf-8")
+
+    dependency = parser.parse(path).features["dev"].pypi_dependencies["pkg"]
+    assert dependency.url == expected_url
+    assert dependency.path is None

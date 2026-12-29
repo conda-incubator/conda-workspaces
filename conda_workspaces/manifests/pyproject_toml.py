@@ -795,6 +795,17 @@ class PyprojectTomlParser(ManifestParser):
         if dependency.url is not None:
             if dependency.url.startswith("git+"):
                 return ("git", dependency.url.removeprefix("git+"), None, None, None)
+            split = urlsplit(dependency.url)
+            if not split.scheme:
+                return (
+                    "path",
+                    os.path.normcase(os.path.normpath(dependency.url)),
+                )
+            if split.scheme == "file" and split.netloc in ("", "localhost"):
+                return (
+                    "path",
+                    os.path.normcase(os.path.normpath(url2pathname(split.path))),
+                )
             return ("url", dependency.url)
         return None
 
@@ -807,22 +818,11 @@ class PyprojectTomlParser(ManifestParser):
                 spec = dependency.spec
         else:
             spec = ""
-        source = PyprojectTomlParser._direct_source(dependency)
-        if source is not None and source[0] == "url":
-            url = str(source[1])
-            split = urlsplit(url)
-            if not split.scheme:
-                source = ("path", os.path.normcase(os.path.normpath(url)))
-            elif split.scheme == "file" and split.netloc in ("", "localhost"):
-                source = (
-                    "path",
-                    os.path.normcase(os.path.normpath(url2pathname(split.path))),
-                )
         return (
             normalize_package_name(dependency.name),
             spec,
             tuple(sorted(dependency.extras)),
-            source,
+            PyprojectTomlParser._direct_source(dependency),
             dependency.marker,
         )
 
