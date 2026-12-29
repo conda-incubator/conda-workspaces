@@ -54,7 +54,7 @@ from typing import TYPE_CHECKING
 from conda.base.context import context as conda_context
 from conda.common.serialize.yaml import dump as yaml_dump
 from conda.exceptions import CondaValueError, EnvironmentExporterNotDetected
-from conda.models.environment import Environment
+from conda.models.environment import EXTERNAL_PACKAGES_PYPI_KEY, Environment
 from conda.models.environment import EnvironmentConfig as CondaEnvConfig
 
 from .exceptions import (
@@ -76,12 +76,6 @@ if TYPE_CHECKING:
 
 
 DEFAULT_FORMAT = "environment-yaml"
-
-# Canonical key the built-in environment-yaml / environment-json
-# exporters use to roundtrip PyPI deps through ``external_packages``.
-# Older conda releases ship the value without exposing a constant, so
-# we hard-code it here to stay compatible with conda >= 26.1.
-_EXTERNAL_PACKAGES_PYPI_KEY = "pip"
 
 
 def multiplatform_export(envs: Iterable[Environment]) -> str:
@@ -149,7 +143,7 @@ def envs_from_manifest(
                 )
             pypi_entries.append(str(dep).strip())
         if pypi_entries:
-            external_packages[_EXTERNAL_PACKAGES_PYPI_KEY] = pypi_entries
+            external_packages[EXTERNAL_PACKAGES_PYPI_KEY] = pypi_entries
 
         envs.append(
             Environment(

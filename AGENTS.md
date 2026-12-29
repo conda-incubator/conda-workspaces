@@ -69,9 +69,9 @@
   (breaks the archive/receipt cycle since `receipts.py` imports shared
   archive validation helpers),
   `cli/workspace/shell.py` where `conda_spawn` is an optional
-  dependency, `envs.py` and `models.py` where `conda_pypi` is an
-  optional dependency, and `env_spec.py` where heavy workspace parsing and
-  lockfile imports are deferred to avoid slowing conda startup
+  dependency, `envs.py` and `models.py` where `conda_pypi` is only
+  needed for PyPI dependencies, and `env_spec.py` where heavy workspace
+  parsing and lockfile imports are deferred to avoid slowing conda startup
   (environment spec plugins are discovered early). Everywhere else,
   imports belong at the top of the module.
 

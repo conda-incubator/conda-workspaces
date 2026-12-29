@@ -34,12 +34,6 @@ packages from PyPI available as conda packages. It uses sharded
 repodata, which requires the rattler solver to read. Without this
 channel, the solver has no source for PyPI-originated packages.
 
-If conda-pypi is missing, `conda workspace install` prints warnings and
-skips version-only and local path PyPI dependencies. If
-conda-rattler-solver is missing, install still translates version-only
-PyPI dependencies into specs but warns that the configured solver may
-not be able to read the `conda-pypi` channel.
-
 :::{seealso}
 These tools build on the conda plugin architecture defined in
 [CEP 2](https://github.com/conda/ceps/blob/main/cep-0002.md) (plugin
@@ -149,22 +143,6 @@ a warning, so use local path dependencies for editable project code or
 publish the package to a channel that conda can solve from.
 
 ## Troubleshooting
-
-### "conda-pypi is not installed"
-
-Install it:
-
-```bash
-conda install -n base conda-forge::conda-pypi
-```
-
-### "conda-rattler-solver is not installed"
-
-Install it:
-
-```bash
-conda install -n base conda-forge::conda-rattler-solver
-```
 
 ### Solve failures with PyPI packages
 

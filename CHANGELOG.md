@@ -27,6 +27,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 - Require conda 26.10, which installs conda-pypi and conda-rattler-solver and
   uses the rattler solver by default. PyPI extras and environment markers need
   it.
+- Require conda-lockfiles 0.2.2.
+- Install the latest conda-workspaces release and its dependencies when building
+  workspace images, instead of version 0.9.0.
 
 ### Fixed
 
