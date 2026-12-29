@@ -20,6 +20,7 @@ from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, ClassVar
 from urllib.parse import unquote_to_bytes, urlsplit
 
+from packaging.specifiers import SpecifierSet
 from packaging.utils import canonicalize_name
 
 if TYPE_CHECKING:
@@ -323,9 +324,6 @@ class PyPIDependency:
     installed post-solve via conda-pypi's build system. Git and URL
     dependencies are parsed for pixi manifest compatibility but are not
     installed yet.
-
-    *from_group* marks a requirement read from ``[dependency-groups]``. Other
-    tools share those, so a conda dependency on the same package replaces it.
     """
 
     name: str
@@ -338,7 +336,6 @@ class PyPIDependency:
     tag: str | None = None
     rev: str | None = None
     url: str | None = None
-    from_group: bool = False
 
     def __str__(self) -> str:
         base = self.name
@@ -369,6 +366,15 @@ class PyPIDependency:
             "url": self.url,
         }
         return {key: value for key, value in fields.items() if value} or "*"
+
+    def combined(self, other: PyPIDependency) -> PyPIDependency:
+        """Return this requirement with the limits and extras of *other* added."""
+        return replace(
+            self,
+            spec=str(SpecifierSet(self.spec) & SpecifierSet(other.spec)),
+            extras=tuple(sorted({*self.extras, *other.extras})),
+            url=self.url or other.url,
+        )
 
     def redacted(self) -> PyPIDependency:
         """Return a copy safe to include in diagnostic output."""
@@ -402,6 +408,11 @@ class Feature:
 
     The special feature named ``"default"`` corresponds to the top-level
     workspace dependencies.
+
+    *requirements* come from standard Python metadata such as
+    ``[dependency-groups]``, keyed by normalized package name. Other tools
+    share them, so they add up across features and give way to dependencies
+    declared for the workspace.
     """
 
     DEFAULT_NAME: ClassVar[str] = "default"
@@ -409,6 +420,7 @@ class Feature:
     name: str
     conda_dependencies: dict[str, MatchSpec] = field(default_factory=dict)
     pypi_dependencies: dict[str, PyPIDependency] = field(default_factory=dict)
+    requirements: dict[str, PyPIDependency] = field(default_factory=dict)
     channels: list[Channel] = field(default_factory=list)
     platforms: list[str] = field(default_factory=list)
     system_requirements: dict[str, str] = field(default_factory=dict)
@@ -739,6 +751,7 @@ class WorkspaceConfig:
                 1
                 + len(feature.conda_dependencies)
                 + len(feature.pypi_dependencies)
+                + len(feature.requirements)
                 + len(feature.channels)
                 + len(feature.platforms)
                 + len(feature.system_requirements)
@@ -780,8 +793,8 @@ class WorkspaceConfig:
     ) -> dict[str, PyPIDependency]:
         """Merge PyPI dependencies across features for *environment*.
 
-        Dependency group requirements are left out when a conda dependency
-        already provides the package.
+        Feature *requirements* for one package are combined. They are left out
+        when a conda or PyPI dependency already provides the package.
         """
         merged: dict[str, PyPIDependency] = {}
         platform_keys = self.target_platform_keys(platform)
@@ -794,7 +807,12 @@ class WorkspaceConfig:
         for key in platform_keys:
             if key in environment.target_pypi_dependencies:
                 merged.update(environment.target_pypi_dependencies[key])
-        if not any(dependency.from_group for dependency in merged.values()):
+        requirements = [
+            requirement
+            for feature in self.resolve_features(environment)
+            for requirement in feature.requirements.values()
+        ]
+        if not requirements:
             return merged
 
         try:
@@ -807,12 +825,14 @@ class WorkspaceConfig:
             spec.name
             for spec in self.merged_conda_dependencies(environment, platform).values()
         }
-        return {
-            key: dependency
-            for key, dependency in merged.items()
-            if not dependency.from_group
-            or conda_name(dependency.name) not in conda_names
-        }
+        explicit = {canonicalize_name(name) for name in merged}
+        for requirement in requirements:
+            name = requirement.name
+            if name in explicit or conda_name(name) in conda_names:
+                continue
+            seen = merged.get(name)
+            merged[name] = seen.combined(requirement) if seen else requirement
+        return merged
 
     def merged_system_requirements(
         self,

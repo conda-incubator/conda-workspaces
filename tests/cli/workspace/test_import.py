@@ -2412,3 +2412,26 @@ def test_execute_named_import_runs_complete_lifecycle_before_prefix_install(
             "execute-qa",
         ]
     assert ("Imported" in output.getvalue()) is (failure_stage is None)
+
+
+def test_import_pyproject_keeps_selected_dependency_groups(tmp_path: Path) -> None:
+    path = tmp_path / "pyproject.toml"
+    path.write_text(
+        '[dependency-groups]\ndev = ["pytest>=8", "ruff"]\n'
+        "old = [\"tomli; python_version < '3.11'\"]\n"
+        '[tool.conda.workspace]\nchannels = ["conda-forge"]\nplatforms = ["linux-64"]\n'
+        '[tool.conda.feature.dev.pypi-dependencies]\nruff = ">=0.9"\n'
+        '[tool.conda.environments]\ndev = ["dev"]\n',
+        encoding="utf-8",
+    )
+
+    features = find_importer(path).convert(path).unwrap()["feature"]
+
+    assert features == {
+        "dev": {
+            "pypi-dependencies": {
+                "pytest": {"version": ">=8"},
+                "ruff": {"version": ">=0.9"},
+            }
+        }
+    }

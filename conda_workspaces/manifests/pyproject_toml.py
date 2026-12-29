@@ -12,8 +12,10 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import tomlkit
-from packaging.dependency_groups import DependencyGroupResolver
-from packaging.specifiers import SpecifierSet
+from packaging.dependency_groups import (
+    DependencyGroupInclude,
+    DependencyGroupResolver,
+)
 from packaging.utils import canonicalize_name
 
 from ..exceptions import (
@@ -32,11 +34,12 @@ from .toml import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Iterator
     from pathlib import Path
     from typing import Any
 
     from conda.models.environment import Environment
+    from packaging.requirements import Requirement
     from tomlkit.items import Table
 
     from ..models import Task
@@ -239,45 +242,81 @@ class PyprojectTomlParser(ManifestParser):
         }
         if not selected:
             return
+        project = canonicalize_name(data.get("project", {}).get("name", ""))
         try:
             resolver = DependencyGroupResolver(groups)
-            resolved = {name: resolver.resolve(name) for name in sorted(selected)}
+            for name in sorted(selected):
+                feature = config.features.setdefault(name, Feature(name=name))
+                for requirement in self.expand_dependency_group(resolver, name, path):
+                    dependency = self.shared_requirement(requirement, project, path)
+                    seen = feature.requirements.get(dependency.name)
+                    feature.requirements[dependency.name] = (
+                        seen.combined(dependency) if seen else dependency
+                    )
         except ExceptionGroup as exc:
             reasons = "; ".join(str(error) for error in exc.exceptions)
             raise WorkspaceParseError(path, redact_url_text(reasons)) from None
 
-        project = canonicalize_name(data.get("project", {}).get("name", ""))
-        for name, requirements in resolved.items():
-            dependencies: dict[str, PyPIDependency] = {}
-            for requirement in requirements:
-                key = canonicalize_name(requirement.name)
-                if key == project:
-                    raise WorkspaceParseError(
-                        path,
-                        f"Dependency group '{name}' refers to the project itself"
-                        f" ('{requirement.name}'), which workspaces do not support.",
-                    )
-                if requirement.marker is not None:
-                    raise WorkspaceParseError(
-                        path,
-                        f"Dependency group '{name}' uses an environment marker on"
-                        f" '{requirement.name}', which workspaces do not support.",
-                    )
-                seen = dependencies.get(key, PyPIDependency(name=key))
-                dependencies[key] = PyPIDependency(
-                    name=key,
-                    spec=str(requirement.specifier & SpecifierSet(seen.spec)),
-                    extras=tuple(sorted({*requirement.extras, *seen.extras})),
-                    url=requirement.url or seen.url,
-                    from_group=True,
+    def expand_dependency_group(
+        self,
+        resolver: DependencyGroupResolver,
+        name: str,
+        path: Path,
+        *,
+        parents: tuple[str, ...] = (),
+        expanded: set[str] | None = None,
+    ) -> Iterator[Requirement]:
+        """Yield the requirements of a group and the groups it includes.
+
+        Each group is expanded once. ``DependencyGroupResolver.resolve`` repeats
+        a group for every include, which lets a few nested groups use up memory.
+        """
+        name = canonicalize_name(name)
+        expanded = set() if expanded is None else expanded
+        if name in parents:
+            chain = " -> ".join([*parents, name])
+            raise WorkspaceParseError(path, f"Dependency group cycle: {chain}")
+        if name in expanded:
+            return
+        expanded.add(name)
+        for item in resolver.lookup(name):
+            if isinstance(item, DependencyGroupInclude):
+                yield from self.expand_dependency_group(
+                    resolver,
+                    item.include_group,
+                    path,
+                    parents=(*parents, name),
+                    expanded=expanded,
                 )
-            feature = config.features.setdefault(name, Feature(name=name))
-            explicit = {canonicalize_name(key) for key in feature.pypi_dependencies}
-            feature.pypi_dependencies.update(
-                (key, dependency)
-                for key, dependency in dependencies.items()
-                if key not in explicit
+            else:
+                yield item
+
+    def shared_requirement(
+        self,
+        requirement: Requirement,
+        project: str,
+        path: Path,
+    ) -> PyPIDependency:
+        """Convert a requirement from standard Python metadata."""
+        name = canonicalize_name(requirement.name)
+        if name == project:
+            raise WorkspaceParseError(
+                path,
+                f"Requirement '{requirement.name}' refers to the project itself,"
+                " which dependency groups in a workspace do not support.",
             )
+        if requirement.marker is not None:
+            raise WorkspaceParseError(
+                path,
+                f"Requirement '{requirement.name}' uses an environment marker,"
+                " which dependency groups in a workspace do not support.",
+            )
+        return PyPIDependency(
+            name=name,
+            spec=str(requirement.specifier),
+            extras=tuple(sorted(requirement.extras)),
+            url=requirement.url,
+        )
 
     def has_tasks(self, path: Path, *, reject_symlinks: bool = False) -> bool:
         data = self.load_toml(path, reject_symlinks=reject_symlinks)

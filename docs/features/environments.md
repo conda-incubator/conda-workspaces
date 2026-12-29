@@ -208,13 +208,14 @@ dev = ["dev"]
 ```
 
 Groups that no environment lists are ignored. If a feature with the same name
-exists, the group's requirements are added to it, and an entry in that feature's
-`pypi-dependencies` table replaces the group's requirement for the same package.
+exists, the group's requirements are added to it. When an environment lists
+several groups that need the same package, all their version limits apply.
 
-A conda dependency also replaces a group requirement for the same package. This
-lets a group shared with other Python tools say `numpy>=1.26` while the
-workspace installs a specific conda build of NumPy. Requirements in
-`[pypi-dependencies]` tables still have to agree with the conda dependencies.
+A conda dependency or an entry in a `[pypi-dependencies]` table replaces a group
+requirement for the same package. This lets a group shared with other Python
+tools say `numpy>=1.26` while the workspace installs a specific conda build of
+NumPy. Entries in `[pypi-dependencies]` still have to agree with the conda
+dependencies.
 
 Environment markers and references to the project itself, such as
 `my-project[test]`, are not supported in the groups an environment uses and

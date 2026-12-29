@@ -297,7 +297,8 @@ def dependency_group_manifest(tmp_path):
             '[project]\nname = "My_App"\n'
             "[tool.conda.workspace]\n"
             'channels = ["conda-forge"]\nplatforms = ["linux-64"]\n'
-            f'{tables}\n[tool.conda.environments]\ndev = ["dev"]\nplain = []\n',
+            f"{tables}\n[tool.conda.environments]\nplain = []\n"
+            'dev = ["dev"]\nboth = ["dev", "test"]\n',
             encoding="utf-8",
         )
         return path
@@ -352,13 +353,13 @@ def test_selected_dependency_group(
     plain = config.merged_pypi_dependencies(config.environments["plain"], "linux-64")
 
     assert sorted(map(str, dev.values())) == expected
-    assert not any(dependency.from_group for dependency in plain.values())
+    assert "ruff" not in plain
 
 
 @pytest.mark.parametrize(
     "groups, message",
     [
-        ('dev = [{include-group = "dev"}]', "includes itself"),
+        ('dev = [{include-group = "dev"}]', "cycle: dev -> dev"),
         ('dev = [{include-group = "nope"}]', "'nope' not found"),
         ('dev = ["not a requirement!"]', "Expected"),
         ("dev = ['tomli; python_version < \"3.11\"']", "environment marker"),
@@ -371,6 +372,41 @@ def test_selected_dependency_group_error(
 ):
     with pytest.raises(WorkspaceParseError, match=message):
         parser.parse(dependency_group_manifest(groups))
+
+
+def test_dependency_groups_in_one_environment_all_apply(
+    parser, dependency_group_manifest
+):
+    path = dependency_group_manifest(
+        'dev = ["pytest>=8", "foo", "bar"]\ntest = ["pytest[x]<9", "foo>=2"]',
+        '[tool.conda.pypi-dependencies]\nbar = { path = "./bar" }',
+    )
+    config = parser.parse(path)
+    both = config.environments["both"]
+
+    merged = config.merged_pypi_dependencies(both, "linux-64")
+
+    assert sorted(map(str, merged.values())) == [
+        "bar @ ./bar",
+        "foo>=2",
+        "pytest[x]<9,>=8",
+    ]
+    assert config.resolution_work_items(both) == (
+        config.resolution_work_items(config.environments["plain"]) + 2 + 3 + 2
+    )
+
+
+def test_nested_dependency_group_includes_expand_once(
+    parser, dependency_group_manifest
+):
+    include = "{include-group = 'g%d'}"
+    levels = [f"g{i} = [{include % (i + 1)}, {include % (i + 1)}]" for i in range(40)]
+    path = dependency_group_manifest(
+        "\n".join([f"dev = [{include % 0}]", *levels, "g40 = ['pytest']"])
+    )
+    config = parser.parse(path)
+    dev = config.merged_pypi_dependencies(config.environments["dev"], "linux-64")
+    assert list(map(str, dev.values())) == ["pytest"]
 
 
 def test_dependency_groups_must_be_a_table(parser, tmp_path):

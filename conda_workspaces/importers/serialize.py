@@ -237,12 +237,12 @@ def _add_feature(
             ),
         )
 
-    if feature.pypi_dependencies:
+    if pypi_dependencies := feature.requirements | feature.pypi_dependencies:
         feat_tbl.add(
             "pypi-dependencies",
             {
                 name: dependency.to_manifest_toml()
-                for name, dependency in feature.pypi_dependencies.items()
+                for name, dependency in pypi_dependencies.items()
             },
         )
 
