@@ -834,7 +834,6 @@ default = ["pytest>=9"]
     "requirement, expected_path, expected_url",
     [
         ("local-rel @ ./local", "./local", None),
-        ("local-file @ file:///tmp/local-file", "/tmp/local-file", None),
         ("remote @ https://example.com/pkg.whl", None, "https://example.com/pkg.whl"),
         (
             "vcs @ git+https://example.com/repo.git",
@@ -842,7 +841,7 @@ default = ["pytest>=9"]
             "git+https://example.com/repo.git",
         ),
     ],
-    ids=["relative-path", "file-url", "remote-url", "git-url"],
+    ids=["relative-path", "remote-url", "git-url"],
 )
 def test_parse_direct_reference_sources(
     parser, tmp_path, requirement, expected_path, expected_url
@@ -864,6 +863,27 @@ platforms = ["linux-64"]
     )
     assert dependency.path == expected_path
     assert dependency.url == expected_url
+
+
+def test_parse_file_url_direct_reference(parser, tmp_path):
+    local_file = tmp_path / "local-file"
+    content = f"""\
+[project]
+name = "proj"
+dependencies = ["local-file @ {local_file.as_uri()}"]
+
+[tool.conda.workspace]
+channels = ["conda-forge"]
+platforms = ["linux-64"]
+"""
+    path = tmp_path / "pyproject.toml"
+    path.write_text(content, encoding="utf-8")
+
+    dependency = next(
+        iter(parser.parse(path).features["default"].pypi_dependencies.values())
+    )
+    assert dependency.path == str(local_file)
+    assert dependency.url is None
 
 
 def test_parse_dependency_group_self_reference_resolves_optional_extras(
@@ -1317,3 +1337,22 @@ dev = ["pkg[grouped] @ git+https://example.com/a.git"]
     assert dependency.git == "https://example.com/a.git"
     assert dependency.url is None
     assert dependency.extras == ("existing", "grouped")
+
+
+def test_parse_merges_equivalent_path_sources(parser, tmp_path):
+    content = """\
+[tool.conda.workspace]
+channels = ["conda-forge"]
+platforms = ["linux-64"]
+
+[tool.conda.feature.dev.pypi-dependencies]
+pkg = { path = "./a" }
+
+[dependency-groups]
+dev = ["pkg @ a"]
+"""
+    path = tmp_path / "pyproject.toml"
+    path.write_text(content, encoding="utf-8")
+
+    dependency = parser.parse(path).features["dev"].pypi_dependencies["pkg"]
+    assert dependency.path == "./a"

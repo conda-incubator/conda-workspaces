@@ -9,6 +9,7 @@ tables in order:
 
 from __future__ import annotations
 
+import os
 import re
 from collections.abc import Mapping
 from dataclasses import replace
@@ -780,7 +781,7 @@ class PyprojectTomlParser(ManifestParser):
     @staticmethod
     def _direct_source(dependency: PyPIDependency) -> tuple[object, ...] | None:
         if dependency.path is not None:
-            return ("path", dependency.path)
+            return ("path", os.path.normcase(os.path.normpath(dependency.path)))
         if dependency.git is not None:
             return (
                 "git",
