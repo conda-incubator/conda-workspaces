@@ -178,9 +178,7 @@ requirements are installed into the target environment and can add or update
 packages there, including after a locked install.
 
 Git and URL dependencies are parsed for pixi manifest compatibility but are not
-installed yet. `conda workspace install` skips them with a warning. If
-`conda-pypi` is not installed, version-only PyPI dependencies are skipped
-with a warning, while local path dependencies raise an installation error.
+installed yet. `conda workspace install` skips them with a warning.
 
 (dependency-groups)=
 

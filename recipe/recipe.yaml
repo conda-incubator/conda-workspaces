@@ -41,8 +41,6 @@ requirements:
     - packaging >=26.1
     - backports.zstd >=1.0.0
   run_constraints:
-    - conda-pypi >=0.9.0
-    - conda-rattler-solver >=0.0.6
     - conda-sboms >=0.3.0
 
 tests:
@@ -68,8 +66,6 @@ about:
     or pyproject.toml) and let conda handle the solving and installation.
 
     Optional dependencies for additional features:
-    - conda-pypi: PyPI dependency resolution and installation
-    - conda-rattler-solver: rattler solver backend (required for PyPI deps)
     - conda-sboms: CycloneDX workspace SBOM export
   license: BSD-3-Clause
   license_file: LICENSE

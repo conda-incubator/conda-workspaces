@@ -179,37 +179,34 @@ class PyprojectTomlParser(ManifestParser):
         """
         config = self.parse_data(doc.unwrap(), Path("pyproject.toml"))
         default = config.features[Feature.DEFAULT_NAME]
+        common, per_platform = (
+            default.pypi_dependencies,
+            default.target_pypi_dependencies,
+        )
+        default.pypi_dependencies, default.target_pypi_dependencies = {}, {}
         environment = config.environments["default"]
-
-        def resolved() -> list[list[str]]:
-            return [
-                sorted(
-                    map(
-                        str,
-                        config.merged_pypi_dependencies(environment, platform).values(),
-                    )
+        provided = {
+            platform: set(
+                map(
+                    str, config.merged_pypi_dependencies(environment, platform).values()
                 )
-                for platform in config.platforms
-            ]
-
-        expected = resolved()
+            )
+            for platform in config.platforms
+        }
         conda = cast("Table", doc["tool"])["conda"]
         if default.conda_dependencies.get("python") == self.requires_python(doc):
             conda.get("dependencies", {}).pop("python", None)
         targets = conda.get("target", {})
-        for table, entries in (
-            (conda, default.pypi_dependencies),
+        for table, entries, known in (
+            (conda, common, set.intersection(*provided.values())),
             *(
-                (targets[platform], entries)
-                for platform, entries in default.target_pypi_dependencies.items()
+                (targets[platform], entries, provided[platform])
+                for platform, entries in per_platform.items()
             ),
         ):
-            for name, entry in list(entries.items()):
-                del entries[name]
-                if resolved() == expected:
+            for name, entry in entries.items():
+                if str(entry) in known:
                     del table["pypi-dependencies"][name]
-                else:
-                    entries[name] = entry
             if "pypi-dependencies" in table and not table["pypi-dependencies"]:
                 del table["pypi-dependencies"]
         for platform in [name for name, table in targets.items() if not table]:

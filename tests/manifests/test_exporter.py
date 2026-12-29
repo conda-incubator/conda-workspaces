@@ -620,7 +620,7 @@ colorama = ">=0.4"
         "win-64": {"pypi-dependencies": {"colorama": {"version": ">=0.4"}}}
     }
     before = resolved(config)
-    path.write_text(merged, encoding="utf-8")
+    path.write_text(merged, encoding="utf-8", newline="")
     assert resolved(parser.parse(path)) == before
 
 

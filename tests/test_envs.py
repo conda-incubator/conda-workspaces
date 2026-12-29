@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import builtins
-import importlib.util
 import logging
 import sys
 import types
@@ -59,8 +57,6 @@ from conda_workspaces.models import (
     WorkspaceConfig,
 )
 from conda_workspaces.resolver import ResolvedEnvironment
-
-_real_find_spec = importlib.util.find_spec
 
 
 @pytest.fixture
@@ -1036,19 +1032,6 @@ def fake_pypi_translate(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(sys.modules, "conda_pypi.translate", tr_mod)
 
 
-@pytest.fixture
-def block_conda_pypi(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Make all ``conda_pypi.*`` imports raise ImportError."""
-    real_import = builtins.__import__
-
-    def _block(name, *args, **kwargs):
-        if name.startswith("conda_pypi"):
-            raise ImportError("no conda-pypi")
-        return real_import(name, *args, **kwargs)
-
-    monkeypatch.setattr(builtins, "__import__", _block)
-
-
 @pytest.mark.parametrize(
     "dep, expected_name",
     [
@@ -1169,67 +1152,6 @@ def test_build_pypi_specs_returns_empty(pypi_deps: dict) -> None:
     deps = {k: PyPIDependency(**v) for k, v in pypi_deps.items()}
     resolved = ResolvedEnvironment(name="default", pypi_dependencies=deps)
     assert _build_pypi_specs(resolved) == []
-
-
-def test_build_pypi_specs_no_conda_pypi(
-    block_conda_pypi: None,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """Returns empty list and warns when conda-pypi is not installed."""
-    resolved = ResolvedEnvironment(
-        name="default",
-        pypi_dependencies={
-            "requests": PyPIDependency(name="requests"),
-        },
-    )
-
-    with caplog.at_level(logging.WARNING):
-        specs = _build_pypi_specs(resolved)
-
-    assert specs == []
-    assert "conda-pypi is not installed" in caplog.text
-    assert "conda install -n base conda-forge::conda-pypi" in caplog.text
-
-
-def test_build_pypi_specs_no_rattler_solver(
-    fake_pypi_translate: None,
-    monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """Warns when conda-pypi is available but conda-rattler-solver is not."""
-    monkeypatch.setattr(
-        "importlib.util.find_spec",
-        lambda name: None if name == "conda_rattler_solver" else _real_find_spec(name),
-    )
-    resolved = ResolvedEnvironment(
-        name="default",
-        pypi_dependencies={
-            "requests": PyPIDependency(name="requests"),
-        },
-    )
-
-    with caplog.at_level(logging.WARNING):
-        specs = _build_pypi_specs(resolved)
-
-    assert len(specs) == 1
-    assert "conda-rattler-solver is not installed" in caplog.text
-    assert "conda install -n base conda-forge::conda-rattler-solver" in caplog.text
-
-
-def test_install_path_deps_no_conda_pypi(
-    block_conda_pypi: None,
-    tmp_path: Path,
-) -> None:
-    """A missing conda-pypi installation fails the environment install."""
-    resolved = ResolvedEnvironment(
-        name="default",
-        pypi_dependencies={
-            "local": PyPIDependency(name="local", path="./src", editable=True),
-        },
-    )
-
-    with pytest.raises(SolveError, match="require conda-pypi"):
-        _install_path_deps(tmp_path, resolved)
 
 
 def test_install_path_deps_skips_normal(tmp_path: Path) -> None:
