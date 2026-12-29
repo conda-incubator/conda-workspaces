@@ -544,6 +544,68 @@ def test_intersect_rows_filters_mismatches() -> None:
     assert common == {"a": "1"}
 
 
+@pytest.mark.parametrize(
+    ("project", "linux", "windows", "expected"),
+    [
+        ("Foo.Bar[B,a]<3,>=2", ("foo_bar[a,b]>=2,<3",), ("foo_bar[a,b]>=2,<3",), {}),
+        (
+            "foo>=1",
+            ("foo==1.5",),
+            ("foo==1.5",),
+            {"pypi-dependencies": {"foo": {"version": "==1.5"}}},
+        ),
+        (
+            "foo>=1",
+            ("foo>=1",),
+            ("foo>=2",),
+            {"target": {"win-64": {"pypi-dependencies": {"foo": {"version": ">=2"}}}}},
+        ),
+        (
+            "foo; sys_platform == 'win32'",
+            ("foo",),
+            ("foo",),
+            {"pypi-dependencies": {"foo": "*"}},
+        ),
+        (
+            "python @ https://example.com/a.whl",
+            ("python @ https://example.com/a.whl",),
+            ("python @ https://example.com/a.whl",),
+            {"pypi-dependencies": {"python": {"url": "https://example.com/a.whl"}}},
+        ),
+        ("foo; python_version >= '3.12'", ("foo",), ("foo",), {}),
+    ],
+    ids=[
+        "other-spelling",
+        "pin-stays",
+        "one-platform-differs",
+        "provided-on-one-platform",
+        "conda-would-replace-source",
+        "marker-uses-exported-python",
+    ],
+)
+def test_pyproject_merge_export_compares_with_project(
+    parsers: dict[str, ManifestParser],
+    project: str,
+    linux: tuple[str, ...],
+    windows: tuple[str, ...],
+    expected: dict[str, object],
+) -> None:
+    parser = parsers["pyproject-toml"]
+    exported = parser.export(
+        [make_env("linux-64", pypi_specs=linux), make_env("win-64", pypi_specs=windows)]
+    )
+    existing = tomlkit.dumps(
+        {"project": {"requires-python": ">=3.11", "dependencies": [project]}}
+    )
+
+    merged = tomlkit.loads(parser.merge_export_text(existing, exported)).unwrap()
+
+    conda = merged["tool"]["conda"]
+    assert conda.pop("dependencies") == {"python": "3.12.*"}
+    del conda["workspace"]
+    assert conda == expected
+
+
 def test_export_keeps_pypi_markers(
     parsers: dict[str, ManifestParser], tmp_path: Path
 ) -> None:
