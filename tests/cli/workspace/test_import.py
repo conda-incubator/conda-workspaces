@@ -2585,3 +2585,22 @@ def test_import_pyproject_keeps_limits_of_every_group(
         }
 
     assert resolved(imported) == resolved(source)
+
+
+@pytest.mark.parametrize("table", ["pypi-dependencies", "dependencies"])
+def test_import_pyproject_rejects_limits_for_overlapping_targets(
+    tmp_path: Path, table: str
+) -> None:
+    """The last matching table wins, so a limit in an earlier one is ignored."""
+    source = tmp_path / "pyproject.toml"
+    source.write_text(
+        '[dependency-groups]\ndev = ["foo>=1"]\n'
+        '[tool.conda.workspace]\nchannels = []\nplatforms = ["linux-64", "win-64"]\n'
+        '[tool.conda.environments.dev]\nfeatures = ["dev"]\n'
+        f'[tool.conda.environments.dev.target.linux-64.{table}]\nfoo = "<9"\n'
+        '[tool.conda.environments.dev.target.unix.pypi-dependencies]\nfoo = "<8"\n',
+        encoding="utf-8",
+    )
+
+    with pytest.raises(CondaWorkspacesError, match="'foo'.*overlapping targets"):
+        find_importer(source).convert(source)

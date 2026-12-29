@@ -1095,12 +1095,27 @@ class WorkspaceConfig:
             if not targets and all(row == first for row in rows.values()):
                 own |= first
             else:
+                # A platform with a conda table keeps its place in the file.
+                conda_targets = dict.fromkeys(environment.target_conda_dependencies, {})
+                targets = conda_targets | targets
                 for platform, row in rows.items():
                     if row:
                         targets[platform] = targets.get(platform, {}) | row
             config.environments[name] = replace(
                 environment, pypi_dependencies=own, target_pypi_dependencies=targets
             )
+            for platform in self.platforms:
+                wanted = self.merged_pypi_dependencies(environment, platform)
+                listed = config.merged_pypi_dependencies(
+                    config.environments[name], platform
+                )
+                for dependency in wanted.values():
+                    if dependency not in listed.values():
+                        raise CondaWorkspacesError(
+                            f"Environment '{name}' lists '{dependency.name}' for"
+                            f" overlapping targets, so conda.toml cannot hold its"
+                            f" limits for {platform}. List it for one target only."
+                        )
         return config
 
     def merged_system_requirements(
