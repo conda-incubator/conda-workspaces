@@ -30,6 +30,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 
 - Accept PyPI extras in any spelling, such as `TOML` or `Foo_Bar`, instead of
   failing with "Invalid extras names".
+- Install PyPI dependencies that accept any version, such as `six = "*"`. They
+  were left out of the environment and `conda.lock` without an error.
 
 ## 0.14.1 — 2026-12-19
 
