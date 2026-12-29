@@ -538,6 +538,9 @@ The same tables are accepted under `[tool.conda.<name>]` inside a
 | `[environments.<name>.target.<platform>]` | `[tool.conda.environments.<name>.target.<platform>]` |
 | `[tasks]` | `[tool.conda.tasks]` |
 
+If `[tool.conda.dependencies]` has no `python` entry,
+`[project].requires-python` is used as one.
+
 The standard Python tables also provide PyPI dependencies:
 
 - `project.dependencies` belong to the default feature, and so does an extra or

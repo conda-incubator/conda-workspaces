@@ -17,6 +17,7 @@ from packaging.dependency_groups import (
     DependencyGroupInclude,
     DependencyGroupResolver,
 )
+from packaging.specifiers import SpecifierSet
 from packaging.utils import canonicalize_name
 
 from ..exceptions import (
@@ -24,7 +25,13 @@ from ..exceptions import (
     TaskNotFoundError,
     WorkspaceParseError,
 )
-from ..models import Feature, PyPIDependency, WorkspaceConfig, redact_url_text
+from ..models import (
+    Feature,
+    MatchSpec,
+    PyPIDependency,
+    WorkspaceConfig,
+    redact_url_text,
+)
 from ..paths import atomic_write_text
 from .base import ManifestParser
 from .normalize import parse_feature_tasks, parse_tasks_and_targets
@@ -228,6 +235,9 @@ class PyprojectTomlParser(ManifestParser):
     ) -> None:
         """Add requirements from the standard Python tables to features.
 
+        ``project.requires-python`` is the default feature's ``python``
+        dependency unless that feature has its own.
+
         ``project.dependencies`` and a group or extra named ``default`` join the
         default feature. Other extras and PEP 735 groups become features of the
         same name when an environment lists them, and a group wins over an extra,
@@ -244,6 +254,13 @@ class PyprojectTomlParser(ManifestParser):
                 raise WorkspaceParseError(path, f"[{table}] must be a table.")
         groups, extras = tables.values()
         default = Feature.DEFAULT_NAME
+        conda_dependencies = config.features[default].conda_dependencies
+        version = data.get("project", {}).get("requires-python")
+        if version and "python" not in conda_dependencies:
+            # conda reads some invalid values, such as "3", as a version to match.
+            SpecifierSet(str(version))
+            # MatchSpec(version=...) misreads "==3.11.*" and rejects spaces.
+            conda_dependencies["python"] = MatchSpec(f"python {version}")
         try:
             # Extras have the same shape as groups, so one resolver reads both.
             group_resolver = DependencyGroupResolver(groups)
