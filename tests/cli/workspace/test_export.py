@@ -23,6 +23,7 @@ from conda_workspaces.exceptions import (
 )
 from conda_workspaces.export import resolve_exporter, run_exporter
 from conda_workspaces.lockfile import CondaLockLoader
+from conda_workspaces.manifests import detect_and_parse
 from conda_workspaces.resolver import ResolvedEnvironment
 
 from ..conftest import make_args
@@ -1172,3 +1173,87 @@ line-length = 120
     assert data["project"] == {"name": "my-pkg", "version": "0.1.0"}
     assert data["tool"]["ruff"] == {"line-length": 120}
     assert data["tool"]["conda"]["workspace"]["platforms"] == ["linux-64"]
+
+
+PROJECT = """\
+[project]
+name = "my-pkg"
+requires-python = ">=3.11"
+dependencies = [
+    "Requests>=2",
+    "tomli; python_version < '3.12'",
+    "pywin32; sys_platform == 'win32'",
+]
+
+[dependency-groups]
+dev = ["pytest", "requests<3"]
+
+[tool.conda.workspace]
+channels = ["conda-forge"]
+platforms = ["linux-64", "win-64"]
+
+[tool.conda.environments]
+dev = ["dev"]
+"""
+
+
+@pytest.mark.parametrize(
+    ("environment", "tables", "expected"),
+    [
+        ("default", "", {"dependencies": {}}),
+        (
+            "dev",
+            (
+                '[tool.conda.dependencies]\npython = "3.12.*"\n'
+                '[tool.conda.target.win-64.pypi-dependencies]\ncolorama = ">=0.4"\n'
+            ),
+            {
+                "dependencies": {"python": "3.12.*"},
+                "pypi-dependencies": {
+                    "pytest": "*",
+                    "requests": {"version": "<3,>=2"},
+                },
+                "target": {
+                    "win-64": {"pypi-dependencies": {"colorama": {"version": ">=0.4"}}}
+                },
+            },
+        ),
+    ],
+    ids=["all-from-project", "own-entries-stay"],
+)
+def test_export_leaves_out_what_project_table_provides(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    export_console: Console,
+    environment: str,
+    tables: str,
+    expected: dict[str, object],
+) -> None:
+    """A copy would keep the old limits after someone edits ``[project]``."""
+    monkeypatch.chdir(tmp_path)
+    path = tmp_path / "pyproject.toml"
+    path.write_text(PROJECT + tables, encoding="utf-8")
+
+    def requirements(name: str) -> list[tuple[set[str], set[str]]]:
+        _, config = detect_and_parse(path)
+        env = config.environments[name]
+        return [
+            (
+                set(map(str, config.merged_conda_dependencies(env, platform).values())),
+                set(map(str, config.merged_pypi_dependencies(env, platform).values())),
+            )
+            for platform in config.platforms
+        ]
+
+    before = requirements(environment)
+    execute_export(
+        make_args(
+            _DEFAULTS, output=path, format="pyproject-toml", environment=environment
+        ),
+        console=export_console,
+    )
+
+    conda = tomlkit.loads(path.read_text(encoding="utf-8")).unwrap()["tool"]["conda"]
+    del conda["workspace"]
+    assert conda == expected
+    assert requirements("default") == before

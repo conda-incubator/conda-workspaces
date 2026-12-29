@@ -10,6 +10,7 @@ tables in order:
 from __future__ import annotations
 
 from dataclasses import replace
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import tomlkit
@@ -43,7 +44,6 @@ from .toml import (
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
-    from pathlib import Path
     from typing import Any
 
     from conda.models.environment import Environment
@@ -168,8 +168,64 @@ class PyprojectTomlParser(ManifestParser):
         tool = doc.setdefault("tool", tomlkit.table())
         if "conda" in tool:
             del tool["conda"]
+        self.drop_provided(exported_conda, doc)
         tool["conda"] = exported_conda
         return tomlkit.dumps(doc)
+
+    def drop_provided(self, conda: Table, doc: tomlkit.TOMLDocument) -> None:
+        """Remove entries from *conda* that the Python tables in *doc* provide.
+
+        A copy would keep the old limits after someone edits ``[project]``. An
+        entry stays if any platform would get something else without it.
+        """
+
+        def parse(tables: dict[str, Any]) -> WorkspaceConfig:
+            data = doc.unwrap()
+            data["tool"]["conda"] = tables
+            return self.parse_data_with_redacted_errors(data, Path(self.filenames[0]))
+
+        def requirements(config: WorkspaceConfig, platform: str) -> set[PyPIDependency]:
+            environment = config.environments[Feature.DEFAULT_NAME]
+            merged = config.merged_pypi_dependencies(environment, platform)
+            return {
+                replace(dependency, name=canonicalize_name(dependency.name))
+                for dependency in merged.values()
+            }
+
+        exported = parse(conda.unwrap())
+        tables = conda.unwrap()
+        tables["dependencies"].pop("python", None)
+        for table in (tables, *tables.get("target", {}).values()):
+            table.pop("pypi-dependencies", None)
+        provided = parse(tables)
+
+        ours, theirs = (
+            config.features[Feature.DEFAULT_NAME].conda_dependencies
+            for config in (exported, provided)
+        )
+        if ours.get("python") == theirs.get("python"):
+            conda["dependencies"].pop("python", None)
+        # Markers have to be checked against the Python version that applies.
+        theirs.update(ours)
+
+        changed = {
+            platform: {
+                dependency.name
+                for dependency in requirements(exported, platform)
+                ^ requirements(provided, platform)
+            }
+            for platform in exported.platforms
+        }
+        for table, platforms in (
+            (conda, exported.platforms),
+            *((table, [name]) for name, table in conda.get("target", {}).items()),
+        ):
+            entries = table.get("pypi-dependencies", {})
+            for name in list(entries):
+                if not any(canonicalize_name(name) in changed[p] for p in platforms):
+                    del entries[name]
+            if not entries:
+                table.pop("pypi-dependencies", None)
 
     def has_workspace(self, path: Path, *, reject_symlinks: bool = False) -> bool:
         data = self.load_toml(path, reject_symlinks=reject_symlinks)
