@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import stat
 from abc import ABC, abstractmethod
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import tomlkit
@@ -81,6 +82,7 @@ if TYPE_CHECKING:
     from tomlkit.container import Container
     from tomlkit.items import InlineTable, Table
 
+    from ..models import Environment as WorkspaceEnvironment
     from ..models import Task
     from ..paths import FileGeneration
 
@@ -178,6 +180,14 @@ def match_spec_to_toml(spec: MatchSpec) -> str | InlineTable:
     table = tomlkit.inline_table()
     table.update(fields)
     return table
+
+
+@dataclass(frozen=True)
+class ProjectDependencyOrigin:
+    """Standard Python metadata that declared a dependency."""
+
+    table: str
+    feature: str | None
 
 
 class ManifestParser(ABC):
@@ -899,6 +909,18 @@ class ManifestParser(ABC):
     def parse_tasks_data(self, data: dict[str, Any]) -> dict[str, Task]:
         """Parse tasks from an already loaded manifest mapping."""
         return {}
+
+    def project_dependency_origin(
+        self,
+        config: WorkspaceConfig,
+        data: Mapping[str, Any],
+        environment: WorkspaceEnvironment,
+        dependency_key: str,
+        name: str,
+        platform: str,
+    ) -> ProjectDependencyOrigin | None:
+        """Return standard Python metadata that declared *name*, if any."""
+        return None
 
     def add_task(self, path: Path, name: str, task: Task) -> None:
         """Persist a top-level task definition into *path*."""

@@ -389,6 +389,7 @@ winning manifest table:
 {
   "spec": "python >=3.12 py*",
   "provenance": {
+    "source": "workspace",
     "table": "[environments.test.dependencies]",
     "location": {
       "environment": "test",
@@ -400,15 +401,27 @@ winning manifest table:
 }
 ```
 
-Use `provenance.location` to build the `--environment`, `--feature`, and
-`--platform` selectors accepted by `workspace remove` and, for conda
-dependencies, `workspace update`. PyPI removals also need `--pypi`, identified
-by the containing `pypi_dependencies` collection. `environment` and `feature`
-are mutually exclusive, and all three fields are `null` for a top-level default
-declaration. `platform` is the manifest target key accepted by `--platform`,
-including a rich workspace platform name rather than only its resolved conda
-subdir. `table` is the human-readable manifest location and should not be
-parsed by programs.
+`source` is `"workspace"` when the dependency comes from a manifest
+dependency table. Use `provenance.location` to build the `--environment`,
+`--feature`, and `--platform` selectors accepted by `workspace remove` and,
+for conda dependencies, `workspace update`. PyPI removals also need `--pypi`,
+identified by the containing `pypi_dependencies` collection. `environment` and
+`feature` are mutually exclusive, and all three fields are `null` for a
+top-level default declaration. `platform` is the manifest target key accepted
+by `--platform`, including a rich workspace platform name rather than only its
+resolved conda subdir. `table` is the human-readable manifest location and
+should not be parsed by programs.
+
+`source` is `"project"` when a `pyproject.toml` workspace takes the dependency
+from standard Python metadata. `[project] requires-python` supplies `python`;
+`[project] dependencies` supplies the default feature;
+`[project.optional-dependencies] <extra>` and `[dependency-groups] <group>`
+supply the feature that lists the extra or group. `location.feature` is the
+receiving feature, or `null` for the default feature, and `location.environment`
+and `location.platform` are `null`. Workspace declarations win when a
+dependency also appears in workspace tables. Project locations are
+informational and do not work as selectors for `workspace remove` or
+`workspace update`.
 
 `inherited_from` appears only when the winning conda declaration uses
 `{ workspace = true }`. In that case, `location` still identifies the

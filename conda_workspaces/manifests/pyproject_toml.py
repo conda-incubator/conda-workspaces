@@ -10,7 +10,7 @@ tables in order:
 from __future__ import annotations
 
 import re
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -35,7 +35,7 @@ from ..models import (
     redact_url_text,
 )
 from ..paths import atomic_write_text
-from .base import ManifestParser
+from .base import ManifestParser, ProjectDependencyOrigin
 from .normalize import parse_feature_tasks, parse_tasks_and_targets
 from .toml import (
     parse_archive_config,
@@ -44,14 +44,26 @@ from .toml import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Iterator
+    from collections.abc import Iterable, Iterator, Mapping
     from typing import Any
 
     from conda.models.environment import Environment
     from packaging.requirements import Requirement
     from tomlkit.items import Table
 
+    from ..models import Environment as WorkspaceEnvironment
     from ..models import Task
+
+
+@dataclass(frozen=True)
+class _PythonRequirementGroup:
+    """Standard dependency group table with the label of each group."""
+
+    resolver: DependencyGroupResolver
+    labels: Mapping[str, str]
+
+    def label(self, name: str) -> str:
+        return self.labels[canonicalize_name(name)]
 
 
 class PyprojectTomlParser(ManifestParser):
@@ -302,14 +314,7 @@ class PyprojectTomlParser(ManifestParser):
         tools cannot break the workspace.
         """
         project = data.get("project", {})
-        tables = {
-            "dependency-groups": data.get("dependency-groups", {}),
-            "project.optional-dependencies": project.get("optional-dependencies", {}),
-        }
-        for table, value in tables.items():
-            if not isinstance(value, dict):
-                raise WorkspaceParseError(path, f"[{table}] must be a table.")
-        groups, extras = tables.values()
+        groups, extras = self.python_requirement_tables(data, path)
         default = Feature.DEFAULT_NAME
         conda_dependencies = config.features[default].conda_dependencies
         version = data.get("project", {}).get("requires-python")
@@ -319,14 +324,7 @@ class PyprojectTomlParser(ManifestParser):
             # MatchSpec(version=...) misreads "==3.11.*" and rejects spaces.
             conda_dependencies["python"] = MatchSpec(f"python {version}")
         try:
-            # Extras have the same shape as groups, so one resolver reads both.
-            group_resolver = DependencyGroupResolver(groups)
-            extra_resolver = DependencyGroupResolver(extras)
-            readers = {
-                name: resolver
-                for resolver in (extra_resolver, group_resolver)
-                for name in resolver.dependency_groups
-            }
+            extra_source, readers = self.python_requirement_sources(groups, extras)
             selected = {default} & readers.keys()
             for environment in config.environments.values():
                 for index, name in enumerate(environment.features):
@@ -335,20 +333,24 @@ class PyprojectTomlParser(ManifestParser):
                         environment.features[index] = feature_name
                         selected.add(feature_name)
             dependencies = {default: project.get("dependencies", [])}
-            for name, resolver in (
-                (default, DependencyGroupResolver(dependencies)),
+            project_source = _PythonRequirementGroup(
+                DependencyGroupResolver(dependencies),
+                {default: "[project] dependencies"},
+            )
+            for name, source in (
+                (default, project_source),
                 *(
                     (name, readers[canonicalize_name(name)])
                     for name in sorted(selected)
                 ),
             ):
                 feature = config.features.setdefault(name, Feature(name=name))
-                for requirement in self.expand_requirements(
-                    resolver,
+                for requirement, _table in self.expand_requirements(
+                    source,
                     name,
                     path,
                     project=canonicalize_name(project.get("name", "")),
-                    extras=extra_resolver,
+                    extras=extra_source,
                 ):
                     # conda-pypi needs the dots of names that it has no mapping for.
                     dependency = replace(
@@ -362,6 +364,48 @@ class PyprojectTomlParser(ManifestParser):
         except ExceptionGroup as exc:
             reasons = "; ".join(str(error) for error in exc.exceptions)
             raise WorkspaceParseError(path, redact_url_text(reasons)) from None
+
+    def python_requirement_tables(
+        self,
+        data: Mapping[str, Any],
+        path: Path,
+    ) -> tuple[Mapping[str, Any], Mapping[str, Any]]:
+        """Return the validated dependency-group and optional-dependency tables."""
+        project = data.get("project", {})
+        tables = {
+            "dependency-groups": data.get("dependency-groups", {}),
+            "project.optional-dependencies": project.get("optional-dependencies", {}),
+        }
+        for table, value in tables.items():
+            if not isinstance(value, dict):
+                raise WorkspaceParseError(path, f"[{table}] must be a table.")
+        groups, extras = tables.values()
+        return groups, extras
+
+    def python_requirement_sources(
+        self,
+        groups: Mapping[str, Any],
+        extras: Mapping[str, Any],
+    ) -> tuple[_PythonRequirementGroup, dict[str, _PythonRequirementGroup]]:
+        """Return extras and the resolver for each selectable group or extra."""
+        # Extras have the same shape as groups, so one resolver reads both.
+        group_source = _PythonRequirementGroup(
+            DependencyGroupResolver(groups),
+            {canonicalize_name(name): f"[dependency-groups] {name}" for name in groups},
+        )
+        extra_source = _PythonRequirementGroup(
+            DependencyGroupResolver(extras),
+            {
+                canonicalize_name(name): f"[project.optional-dependencies] {name}"
+                for name in extras
+            },
+        )
+        readers = {
+            name: source
+            for source in (extra_source, group_source)
+            for name in source.resolver.dependency_groups
+        }
+        return extra_source, readers
 
     def feature_name(self, config: WorkspaceConfig, name: str, path: Path) -> str:
         """Return how *config* spells the feature that a group *name* belongs to."""
@@ -380,16 +424,16 @@ class PyprojectTomlParser(ManifestParser):
 
     def expand_requirements(
         self,
-        resolver: DependencyGroupResolver,
+        group: _PythonRequirementGroup,
         name: str,
         path: Path,
         *,
         project: str,
-        extras: DependencyGroupResolver,
+        extras: _PythonRequirementGroup,
         parents: tuple[str, ...] = (),
         expanded: set[str] | None = None,
-    ) -> Iterator[Requirement]:
-        """Yield the requirements of a group or extra and those it refers to.
+    ) -> Iterator[tuple[Requirement, str]]:
+        """Yield requirements of a group or extra with their declaring table.
 
         A requirement on the project itself stands for the extras it names.
 
@@ -397,7 +441,7 @@ class PyprojectTomlParser(ManifestParser):
         a group for every include, which lets a few nested groups use up memory.
         """
         name = canonicalize_name(name)
-        label = f"{project}[{name}]" if resolver is extras else name
+        label = f"{project}[{name}]" if group is extras else name
         expanded = set() if expanded is None else expanded
         if label in parents:
             chain = " -> ".join([*parents, label])
@@ -405,11 +449,13 @@ class PyprojectTomlParser(ManifestParser):
         if label in expanded:
             return
         expanded.add(label)
-        for item in resolver.lookup(name):
+        items = group.resolver.lookup(name)
+        table_label = group.label(name)
+        for item in items:
             if isinstance(item, DependencyGroupInclude):
-                references = [(resolver, item.include_group)]
+                references = [(group, item.include_group)]
             elif canonicalize_name(item.name) != project:
-                yield item
+                yield item, table_label
                 continue
             elif item.specifier or item.url or item.marker:
                 raise WorkspaceParseError(
@@ -429,6 +475,93 @@ class PyprojectTomlParser(ManifestParser):
                     parents=(*parents, label),
                     expanded=expanded,
                 )
+
+    def project_dependency_origin(
+        self,
+        config: WorkspaceConfig,
+        data: Mapping[str, Any],
+        environment: WorkspaceEnvironment,
+        dependency_key: str,
+        name: str,
+        platform: str,
+    ) -> ProjectDependencyOrigin | None:
+        """Return the standard Python table that declared a resolved dependency."""
+        project = data.get("project", {})
+        if dependency_key == "dependencies":
+            if (
+                name == "python"
+                and project.get("requires-python")
+                and any(
+                    feature.is_default
+                    for feature in config.resolve_features(environment)
+                )
+            ):
+                return ProjectDependencyOrigin(
+                    table="[project] requires-python",
+                    feature=None,
+                )
+            return None
+        if dependency_key != "pypi-dependencies":
+            return None
+
+        path = Path(config.manifest_path)
+        groups, extras = self.python_requirement_tables(data, path)
+        extra_source, readers = self.python_requirement_sources(groups, extras)
+        default = Feature.DEFAULT_NAME
+        project_source = _PythonRequirementGroup(
+            DependencyGroupResolver({default: project.get("dependencies", [])}),
+            {default: "[project] dependencies"},
+        )
+        sources: list[tuple[str, _PythonRequirementGroup, str]] = []
+        for feature in config.resolve_features(environment):
+            if feature.is_default:
+                sources.append((feature.name, project_source, default))
+                default_source = readers.get(default)
+                if default_source is not None:
+                    sources.append((feature.name, default_source, default))
+            else:
+                source = readers.get(canonicalize_name(feature.name))
+                if source is not None:
+                    sources.append((feature.name, source, feature.name))
+
+        conda_dependencies = config.merged_conda_dependencies(environment, platform)
+        conda_names = {spec.name for spec in conda_dependencies.values()}
+        python = conda_dependencies.get("python")
+        subdir = config.platform_subdir(platform)
+        project_name = canonicalize_name(project.get("name", ""))
+        resolved_name, _, resolved_marker = name.partition("; ")
+        origin = None
+        for feature_name, source, lookup_name in sources:
+            for requirement, table in self.expand_requirements(
+                source,
+                lookup_name,
+                path,
+                project=project_name,
+                extras=extra_source,
+            ):
+                dependency = replace(
+                    PyPIDependency.from_requirement(requirement),
+                    name=re.sub("[-_]+", "-", requirement.name).lower(),
+                )
+                applied = dependency.for_platform(subdir, python)
+                if applied is None:
+                    continue
+                if applied.has_source or applied.when:
+                    from conda_pypi.translate import (  # type: ignore[import-untyped]
+                        pypi_to_conda_name,
+                    )
+
+                    if pypi_to_conda_name(applied.name) in conda_names:
+                        continue
+                if canonicalize_name(resolved_name) != canonicalize_name(
+                    applied.name
+                ) or resolved_marker != str(applied.marker or ""):
+                    continue
+                origin = ProjectDependencyOrigin(
+                    table=table,
+                    feature=None if feature_name == default else feature_name,
+                )
+        return origin
 
     def has_tasks(self, path: Path, *, reject_symlinks: bool = False) -> bool:
         data = self.load_toml(path, reject_symlinks=reject_symlinks)
