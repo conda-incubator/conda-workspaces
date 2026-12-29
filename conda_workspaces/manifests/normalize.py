@@ -99,7 +99,7 @@ def normalize_task(name: str, raw: str | list[Any] | dict[str, Any]) -> Task:
     clean_env = raw.get("clean-env", raw.get("clean_env", False))
     default_env = raw.get("default-environment", raw.get("default_environment"))
 
-    platforms: dict[str, TaskOverride] | None = None
+    platforms: dict[str, TaskOverride | Task] | None = None
     target_raw = raw.get("target")
     if target_raw and isinstance(target_raw, dict):
         platforms = {plat: normalize_override(ov) for plat, ov in target_raw.items()}
@@ -170,9 +170,13 @@ def _apply_target_overrides(target: dict[str, Any], tasks: dict[str, Task]) -> N
             continue
         platform_tasks = platform_data.get("tasks", {})
         for name, defn in platform_tasks.items():
-            override = normalize_override(
-                defn if isinstance(defn, dict) else {"cmd": defn}
-            )
+            if isinstance(defn, list):
+                # As in pixi, a list replaces the whole task, not just some fields.
+                override = normalize_task(name, defn)
+            else:
+                override = normalize_override(
+                    defn if isinstance(defn, dict) else {"cmd": defn}
+                )
             if name in tasks:
                 existing = tasks[name]
                 if existing.platforms is None:

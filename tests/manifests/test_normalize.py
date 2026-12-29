@@ -9,7 +9,9 @@ from conda_workspaces.manifests.normalize import (
     normalize_depends_on,
     normalize_override,
     normalize_task,
+    parse_tasks_and_targets,
 )
+from conda_workspaces.models import Task, TaskDependency
 
 
 @pytest.mark.parametrize(
@@ -90,6 +92,22 @@ def test_normalize_task_with_target():
     assert task.platforms is not None
     assert "win-64" in task.platforms
     assert task.platforms["win-64"].cmd == "nmake"
+
+
+@pytest.mark.parametrize(
+    "tasks",
+    [{"check": {"cmd": "make", "args": ["path"], "default-environment": "dev"}}, {}],
+    ids=["override", "target-only"],
+)
+def test_target_list_replaces_whole_task(tasks):
+    target = {"win-64": {"tasks": {"check": ["lint", {"task": "test"}]}}}
+
+    task = parse_tasks_and_targets({"tasks": tasks, "target": target})["check"]
+
+    assert task.resolve_for_platform("win-64") == Task(
+        name="check",
+        depends_on=[TaskDependency(task="lint"), TaskDependency(task="test")],
+    )
 
 
 def test_normalize_task_full_dict():

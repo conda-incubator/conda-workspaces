@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -25,6 +26,7 @@ from .. import status
 
 if TYPE_CHECKING:
     import argparse
+    from collections.abc import Callable
 
     from ...models import Task
 
@@ -69,19 +71,31 @@ def _env_prefix_or_none(
     return ctx.env_prefix(env_name)
 
 
-def _resolve_task_args(task: Task, cli_args: list[str]) -> dict[str, str]:
-    """Map positional CLI arguments to named task arguments."""
+def _resolve_task_args(
+    task: Task,
+    values: list[str | dict[str, str]],
+    render_value: Callable[[str], str] = str,
+) -> dict[str, str]:
+    """Map positional and named values to task arguments and fill in defaults.
+
+    Values from a manifest can be templates, which *render_value* expands.
+    Command-line values are data and stay as they are.
+    """
     result: dict[str, str] = {}
-    for i, task_arg in enumerate(task.args):
-        if i < len(cli_args):
-            value = cli_args[i]
+    for i, item in enumerate(values):
+        if isinstance(item, dict):
+            result.update({name: render_value(value) for name, value in item.items()})
+        elif i < len(task.args):
+            result[task.args[i].name] = render_value(item)
+    for task_arg in task.args:
+        if task_arg.name in result:
+            value = result[task_arg.name]
             if task_arg.choices and value not in task_arg.choices:
                 raise CondaWorkspacesError(
                     f"Invalid value '{value}' for argument '{task_arg.name}' "
                     f"in task '{task.name}'. "
                     f"Choices: {', '.join(task_arg.choices)}"
                 )
-            result[task_arg.name] = value
         elif task_arg.default is not None:
             result[task_arg.name] = task_arg.default
         else:
@@ -217,7 +231,30 @@ def execute_run(args: argparse.Namespace, *, console: Console | None = None) -> 
         for name, env_name in task_environments.items()
     }
 
-    task_args = _resolve_task_args(tasks[target_name], args.task_args)
+    task_args = {target_name: _resolve_task_args(tasks[target_name], args.task_args)}
+    # Dependents come first, so a task's arguments are final before it passes any on.
+    for name in reversed(order):
+        if name not in task_args:
+            task_args[name] = _resolve_task_args(tasks[name], [])
+        for dependency in tasks[name].depends_on:
+            if dependency.task not in order or not dependency.args:
+                continue
+            passed = _resolve_task_args(
+                tasks[dependency.task],
+                dependency.args,
+                partial(
+                    render,
+                    manifest_path=task_file,
+                    task_args=task_args[name],
+                    target_prefix=task_prefixes.get(dependency.task, conda_prefix),
+                ),
+            )
+            selected = task_args.setdefault(dependency.task, passed)
+            if selected != passed:
+                raise CondaWorkspacesError(
+                    f"Task '{dependency.task}' is selected with conflicting "
+                    f"arguments {selected} and {passed}."
+                )
 
     if dry_run:
         return _execute_dry_run(
@@ -243,36 +280,7 @@ def execute_run(args: argparse.Namespace, *, console: Console | None = None) -> 
             continue
 
         task_prefix = task_prefixes.get(name, conda_prefix)
-
-        if name == target_name:
-            current_args = task_args
-        else:
-            dep_info = next(
-                (d for d in tasks[target_name].depends_on if d.task == name),
-                None,
-            )
-            current_args = {}
-            if dep_info and dep_info.args:
-                for i, da in enumerate(dep_info.args):
-                    if isinstance(da, dict):
-                        current_args.update(
-                            {
-                                key: render(
-                                    value,
-                                    manifest_path=task_file,
-                                    task_args=task_args,
-                                    target_prefix=task_prefix,
-                                )
-                                for key, value in da.items()
-                            }
-                        )
-                    elif i < len(task.args):
-                        current_args[task.args[i].name] = render(
-                            da,
-                            manifest_path=task_file,
-                            task_args=task_args,
-                            target_prefix=task_prefix,
-                        )
+        current_args = task_args[name]
 
         cmd = task.cmd
         if cmd is None:
@@ -419,7 +427,7 @@ def _execute_dry_run(
     order: list[str],
     tasks: dict[str, Task],
     target_name: str,
-    task_args: dict[str, str],
+    task_args: dict[str, dict[str, str]],
     task_file: Path,
     conda_prefix: Path | None,
     task_prefixes: dict[str, Path | None],
@@ -435,36 +443,7 @@ def _execute_dry_run(
             continue
 
         task_prefix = task_prefixes.get(name, conda_prefix)
-
-        if name == target_name:
-            current_args = task_args
-        else:
-            dep_info = next(
-                (d for d in tasks[target_name].depends_on if d.task == name),
-                None,
-            )
-            current_args = {}
-            if dep_info and dep_info.args:
-                for i, da in enumerate(dep_info.args):
-                    if isinstance(da, dict):
-                        current_args.update(
-                            {
-                                key: render(
-                                    value,
-                                    manifest_path=task_file,
-                                    task_args=task_args,
-                                    target_prefix=task_prefix,
-                                )
-                                for key, value in da.items()
-                            }
-                        )
-                    elif i < len(task.args):
-                        current_args[task.args[i].name] = render(
-                            da,
-                            manifest_path=task_file,
-                            task_args=task_args,
-                            target_prefix=task_prefix,
-                        )
+        current_args = task_args[name]
 
         cmd = task.cmd
         if cmd is None:

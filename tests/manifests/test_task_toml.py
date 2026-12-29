@@ -202,14 +202,26 @@ def test_tasks_to_toml_roundtrip(tmp_path):
             cmd="pytest",
             depends_on=[TaskDependency(task="build")],
         ),
+        "lint": Task(
+            name="lint",
+            cmd=["ruff", "check"],
+            platforms={"win-64": TaskOverride(cmd=["ruff.exe", "check"])},
+        ),
+        "check": Task(
+            name="check",
+            cmd="make check",
+            platforms={
+                "win-64": Task(
+                    name="check",
+                    depends_on=[TaskDependency(task="test", args=["fast"])],
+                ),
+            },
+        ),
     }
     toml_text = tasks_to_toml(tasks)
     out = tmp_path / "conda.toml"
     out.write_text(toml_text)
-    parsed = CondaTomlParser().parse_tasks(out)
-    assert set(parsed.keys()) == {"build", "test"}
-    assert parsed["build"].cmd == "make"
-    assert parsed["test"].depends_on[0].task == "build"
+    assert CondaTomlParser().parse_tasks(out) == tasks
 
 
 def test_tasks_to_toml_with_platforms(tmp_path):

@@ -63,6 +63,22 @@ class ReplacePublicationWriter(Protocol):
     ) -> None: ...
 
 
+@pytest.fixture(scope="session", autouse=True)
+def isolated_home(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
+    """Hide the user's conda config from the suite.
+
+    Any ``reset_context()`` loads the condarc files of whoever runs the tests,
+    and conda's global context keeps them for every test that follows.
+    """
+    home = str(tmp_path_factory.mktemp("home"))
+    with pytest.MonkeyPatch.context() as environment:
+        environment.setenv("HOME", home)
+        environment.setenv("USERPROFILE", home)
+        environment.delenv("XDG_CONFIG_HOME", raising=False)
+        environment.delenv("CONDARC", raising=False)
+        yield
+
+
 @pytest.fixture
 def image_workspace(
     tmp_path: Path,

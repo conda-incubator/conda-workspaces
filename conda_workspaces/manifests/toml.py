@@ -22,6 +22,7 @@ from ..models import (
     Feature,
     MatchSpec,
     PyPIDependency,
+    Task,
     normalize_url_scheme,
     redact_channel_name,
 )
@@ -37,9 +38,9 @@ if TYPE_CHECKING:
     from pathlib import Path
     from typing import Any, ClassVar, NoReturn
 
-    from tomlkit.items import InlineTable
+    from tomlkit.items import Array, InlineTable
 
-    from ..models import Task, WorkspaceConfig
+    from ..models import WorkspaceConfig
 
 log = logging.getLogger(__name__)
 
@@ -92,11 +93,16 @@ def tasks_to_toml(tasks: dict[str, Task]) -> str:
         task_table.add(name, parser.task_to_toml_inline(task))
     doc.add("tasks", task_table)
 
-    targets: dict[str, dict[str, str | InlineTable]] = {}
+    targets: dict[str, dict[str, str | Array | InlineTable]] = {}
     for name, task in tasks.items():
         if not task.platforms:
             continue
         for platform, override in task.platforms.items():
+            if isinstance(override, Task):
+                dependencies = tomlkit.array()
+                dependencies.extend(d.to_toml() for d in override.depends_on)
+                targets.setdefault(platform, {})[name] = dependencies
+                continue
             override_table = tomlkit.inline_table()
             if override.cmd is not None:
                 override_table.append("cmd", override.cmd)
@@ -117,7 +123,7 @@ def tasks_to_toml(tasks: dict[str, Task]) -> str:
                     "depends-on",
                     [d.to_toml() for d in override.depends_on],
                 )
-            if len(override_table) == 1 and "cmd" in override_table:
+            if len(override_table) == 1 and isinstance(override.cmd, str):
                 targets.setdefault(platform, {})[name] = str(override_table["cmd"])
             else:
                 targets.setdefault(platform, {})[name] = override_table

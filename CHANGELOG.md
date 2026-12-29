@@ -6,6 +6,49 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+### Added
+
+- Use `requires-python` from `[project]` as the `python` dependency of a
+  workspace defined in `pyproject.toml`. A `python` dependency in the workspace
+  configuration takes precedence. If your workspace had no `python` dependency,
+  run `conda workspace lock` after upgrading. (#244)
+
+### Changed
+
+- A list under `[target.<platform>.tasks]` now names the tasks to run on that
+  platform, as it does under `[tasks]` and in pixi. It replaces the whole task
+  there. These lists used to run as commands, so put any command written as a
+  list in a table: replace `build = ["nmake", "all"]` with
+  `build = { cmd = ["nmake", "all"] }`.
+- Task dependencies now run in the order `depends-on` lists them. They used to
+  run alphabetically, so `depends-on = ["test", "lint"]` ran `lint` first. To
+  keep that order, write `depends-on = ["lint", "test"]`. If `test` needs `lint`
+  to finish first, give `test` its own `depends-on = ["lint"]` instead.
+
+### Fixed
+
+- Resolve arguments for tasks run through `depends-on` the same way as for the
+  task named on the command line. Defaults and `choices` apply, a missing
+  argument is reported by name, and arguments passed further down the
+  dependency chain are no longer lost. A `depends-on` entry that passes a value
+  missing from `choices` now fails. Add the value to `choices` to keep using it.
+  (#246)
+- Report an error when `depends-on` entries pass different arguments to the
+  same task in one run. Previously one entry's arguments were used and the
+  others were ignored. To run a command with each set of arguments, write one
+  task per set, each with its own `cmd`. (#246)
+- Accept every supported task argument form in the `conda.toml` JSON schema and
+  describe them in the specification: a plain argument name, `choices`, and
+  `depends-on` arguments passed by name. Files that used them, including ones
+  written by `conda task export`, failed validation.
+- Accept tasks written as a list of dependencies, and `target` tables inside a
+  task, in the `conda.toml` JSON schema. The schema described such a list as a
+  command and rejected `{ task = "lint" }` entries in it.
+- Keep list commands intact in `conda task export`. A task or platform override
+  with only a list command was written as a quoted string, which failed to run.
+  In files exported earlier, replace values like `"['ruff', 'check']"` with
+  `{ cmd = ["ruff", "check"] }`, or export them again.
+
 ## 0.14.1 — 2026-12-19
 
 ### Fixed

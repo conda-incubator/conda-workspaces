@@ -961,7 +961,8 @@ class ManifestParser(ABC):
         if task.outputs:
             table.append("outputs", list(task.outputs))
 
-        if len(table) == 1 and "cmd" in table:
+        # A list command keeps its table: a bare list would mean dependencies.
+        if len(table) == 1 and isinstance(task.cmd, str):
             return str(table["cmd"])
         return table
 

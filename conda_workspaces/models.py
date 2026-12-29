@@ -923,7 +923,7 @@ class Task:
     outputs: list[str] = field(default_factory=list)
     clean_env: bool = False
     default_environment: str | None = None
-    platforms: dict[str, TaskOverride] | None = None
+    platforms: dict[str, TaskOverride | Task] | None = None
 
     @property
     def is_alias(self) -> bool:
@@ -940,11 +940,14 @@ class Task:
 
         *subdir* is a conda platform string such as ``linux-64`` or ``osx-arm64``.
         If there is no matching override the task is returned unchanged.
+        An override that is itself a task replaces this one.
         """
         if not self.platforms or subdir not in self.platforms:
             return self
 
         override = self.platforms[subdir]
+        if isinstance(override, Task):
+            return override
         kwargs: dict[str, Any] = {}
         for f in fields(self):
             if f.name in ("name", "platforms", "description", "default_environment"):

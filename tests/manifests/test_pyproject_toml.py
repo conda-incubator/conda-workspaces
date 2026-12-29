@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from conda.models.match_spec import MatchSpec
 
 from conda_workspaces.exceptions import WorkspaceParseError
 from conda_workspaces.manifests.pyproject_toml import PyprojectTomlParser
@@ -50,6 +51,78 @@ def test_parse_dependencies(parser, sample_pyproject_toml):
     default = config.features["default"]
     assert "python" in default.conda_dependencies
     assert str(default.conda_dependencies["python"].version) == ">=3.11"
+
+
+@pytest.mark.parametrize("tool", ["conda", "pixi"])
+@pytest.mark.parametrize(
+    "requires_python, tables, environment, expected",
+    [
+        (">= 3.11, < 4", "", "default", "python >=3.11,<4"),
+        ("==3.11.*", "", "default", "python 3.11.*"),
+        ("", "", "default", None),
+        (
+            ">=3.11",
+            '[tool.TOOL.dependencies]\npython = "3.12.*"',
+            "default",
+            "python 3.12.*",
+        ),
+        (
+            ">=3.11",
+            '[tool.TOOL.target.linux-64.dependencies]\npython = "3.12.*"',
+            "default",
+            "python 3.12.*",
+        ),
+        (
+            ">=3.11",
+            (
+                '[tool.TOOL.feature.old.dependencies]\npython = "3.10.*"\n'
+                '[tool.TOOL.environments]\nold = ["old"]'
+            ),
+            "old",
+            "python 3.10.*",
+        ),
+        (
+            ">=3.11",
+            "[tool.TOOL.environments]\nbare = { no-default-feature = true }",
+            "bare",
+            None,
+        ),
+    ],
+    ids=[
+        "range",
+        "wildcard",
+        "empty",
+        "explicit-dependency",
+        "explicit-target",
+        "explicit-feature",
+        "no-default-feature",
+    ],
+)
+def test_parse_requires_python(
+    parser, tmp_path, tool, requires_python, tables, environment, expected
+):
+    """``requires-python`` applies unless the workspace sets its own ``python``."""
+    path = tmp_path / "pyproject.toml"
+    path.write_text(
+        f"""\
+[project]
+name = "requires-python"
+requires-python = "{requires_python}"
+
+[tool.{tool}.workspace]
+channels = ["conda-forge"]
+platforms = ["linux-64"]
+
+{tables.replace("TOOL", tool)}
+""",
+        encoding="utf-8",
+    )
+
+    config = parser.parse(path)
+    dependencies = config.merged_conda_dependencies(
+        config.environments[environment], "linux-64"
+    )
+    assert dependencies.get("python") == (MatchSpec(expected) if expected else None)
 
 
 def test_parse_workspace_dependency_inheritance(parser, tmp_path: Path):

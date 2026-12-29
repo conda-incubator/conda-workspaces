@@ -21,8 +21,8 @@ build-alt = { cmd = ["python", "-m", "build", "--wheel"] }
 
 ![depends-on demo](../../demos/depends-on.gif)
 
-Tasks can depend on other tasks. Dependencies are resolved with
-topological ordering so everything runs in the right sequence:
+Tasks can depend on other tasks. Dependencies run in the order you list
+them, each one right after its own dependencies:
 
 ```toml
 [tasks]

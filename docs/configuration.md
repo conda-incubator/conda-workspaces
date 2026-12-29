@@ -204,6 +204,13 @@ If the workspace table omits `name` or `version`, conda-workspaces uses
 the corresponding value from `[project]`. The workspace description is
 also read from `[project]`.
 
+If `[project]` sets `requires-python`, you don't need to repeat it as a
+dependency. `requires-python = ">=3.11"` has the same effect as
+`python = ">=3.11"` in `[tool.conda.dependencies]`. A `python` dependency you
+declare yourself, including one for a feature, environment, or platform,
+replaces it wherever that dependency applies. Environments with
+`no-default-feature = true` don't use `requires-python`.
+
 ::::{tab-set}
 
 :::{tab-item} tool.conda
@@ -422,9 +429,12 @@ colorama = ">=0.4"
 cmd = ["pytest", "{{ path }}", "{{ flags }}"]
 args = [
   { arg = "path", default = "tests/" },
-  { arg = "flags", default = "-v" },
+  { arg = "flags", default = "-v", choices = ["-v", "-q"] },
 ]
 ```
+
+An argument accepts any value unless `choices` lists the allowed ones. Without
+a `default` it is required, and its name alone is enough: `args = ["path"]`.
 
 ## Task dependency definitions
 
@@ -443,6 +453,12 @@ depends-on = [
   { task = "test", args = ["tests/unit/"] },
 ]
 ```
+
+To pass a value by name, use a table: `args = [{ flags = "-q" }]`.
+
+Arguments left out of `args` use their defaults. A task runs once per
+`conda task run`, so entries that pass it different arguments are an error. An
+entry without `args` accepts the arguments another entry passes.
 
 With environment:
 

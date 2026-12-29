@@ -110,8 +110,14 @@ def env_prefix_stub(monkeypatch):
             ["x"],
             {"a": "x", "b": "y"},
         ),
+        (
+            [TaskArg(name="a"), TaskArg(name="b", default="y")],
+            ["x", {"b": "z"}],
+            {"a": "x", "b": "z"},
+        ),
+        ([TaskArg(name="path")], ["{{ x }}"], {"path": "{{ x }}"}),
     ],
-    ids=["no-args", "default", "override", "mixed"],
+    ids=["no-args", "default", "override", "mixed", "named", "not-a-template"],
 )
 def test_resolve_task_args(args_def, cli_args, expected):
     task = Task(name="t", cmd="echo", args=args_def)
@@ -264,8 +270,8 @@ def test_execute_run_target_alias_default_env(
 
     assert execute_run(_run_args(workspace_task_file, task_name="check")) == 0
     assert [(call[0], call[3]) for call in fake_shell.calls] == [
-        ("echo lint", selected_prefix),
         ("echo setup", selected_prefix),
+        ("echo lint", selected_prefix),
     ]
 
 
@@ -448,6 +454,95 @@ def test_execute_run_shell_task_keeps_arguments_in_environment(
         assert not fake_shell.calls
     else:
         assert fake_shell.calls[0][:2] == ("python read_value.py", {"VALUE": payload})
+
+
+@pytest.mark.parametrize("dry_run", [False, True], ids=["execute", "dry-run"])
+@pytest.mark.parametrize(
+    ("middle", "outer", "expected"),
+    [
+        ("", '"greet"', "world"),
+        ('{ task = "greet", args = ["there"] }', '"middle"', "there"),
+        (
+            '{ task = "greet", args = ["{{ who }}"] }',
+            '{ task = "middle", args = ["you"] }',
+            "you",
+        ),
+        ('{ task = "greet", args = ["there"] }', '"greet", "middle"', "there"),
+        ('"greet"', '{ task = "greet", args = ["there"] }, "middle"', "there"),
+    ],
+    ids=["default", "transitive", "forwarded", "only-middle", "only-target"],
+)
+def test_execute_run_resolves_dependency_arguments(
+    tmp_path, fake_shell, rich_console, middle, outer, expected, dry_run
+):
+    """A dependency gets the arguments any dependent passes, else its defaults."""
+    task_file = tmp_path / "conda.toml"
+    task_file.write_text(
+        '[tasks.greet]\ncmd = ["echo", "hello", "{{ name }}"]\n'
+        'args = [{ arg = "name", default = "world" }]\n\n'
+        f"[tasks.middle]\ndepends-on = [{middle}]\n"
+        'args = [{ arg = "who", default = "nobody" }]\n\n'
+        f"[tasks.outer]\ndepends-on = [{outer}]\n"
+    )
+
+    result = execute_run(
+        _run_args(task_file, task_name="outer", dry_run=dry_run), console=rich_console
+    )
+
+    assert result == 0
+    if dry_run:
+        assert f"echo hello {expected}" in rich_console.file.getvalue()
+    else:
+        assert [call[0] for call in fake_shell.calls] == [["echo", "hello", expected]]
+
+
+@pytest.mark.parametrize("dry_run", [False, True], ids=["execute", "dry-run"])
+@pytest.mark.parametrize(
+    ("argument", "dependencies", "message"),
+    [
+        ('"name"', '"greet"', "Missing required argument 'name' for task 'greet'"),
+        (
+            '{ arg = "name", choices = ["you"] }',
+            '{ task = "greet", args = ["there"] }',
+            "Invalid value 'there' for argument 'name' in task 'greet'",
+        ),
+        (
+            '"name"',
+            '{ task = "greet", args = ["there"] }, { task = "greet", args = ["you"] }',
+            "Task 'greet' is selected with conflicting arguments",
+        ),
+    ],
+    ids=["missing", "invalid-choice", "conflicting"],
+)
+def test_execute_run_rejects_dependency_arguments(
+    tmp_path, fake_shell, argument, dependencies, message, dry_run
+):
+    """Bad dependency arguments are reported before any task runs."""
+    task_file = tmp_path / "conda.toml"
+    task_file.write_text(
+        '[tasks]\nfirst = "echo first"\n\n'
+        '[tasks.greet]\ncmd = ["echo", "hello", "{{ name }}"]\n'
+        f"args = [{argument}]\n\n"
+        f'[tasks.outer]\ndepends-on = ["first", {dependencies}]\n'
+    )
+
+    with pytest.raises(CondaWorkspacesError, match=message):
+        execute_run(_run_args(task_file, task_name="outer", dry_run=dry_run))
+
+    assert fake_shell.calls == []
+
+
+def test_execute_run_skip_deps_ignores_dependency_arguments(tmp_path, fake_shell):
+    """Arguments passed to a skipped dependency are not checked."""
+    task_file = tmp_path / "conda.toml"
+    task_file.write_text(
+        '[tasks.setup]\ncmd = ["echo", "{{ a }}", "{{ b }}"]\nargs = ["a", "b"]\n\n'
+        '[tasks.greet]\ncmd = "echo hello"\n'
+        'depends-on = [{ task = "setup", args = ["only a"] }]\n'
+    )
+
+    assert execute_run(_run_args(task_file, skip_deps=True)) == 0
+    assert [call[0] for call in fake_shell.calls] == ["echo hello"]
 
 
 def test_execute_run_single_zero_chrome(tmp_path, capsys, fake_shell):
