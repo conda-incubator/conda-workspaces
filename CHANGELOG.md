@@ -48,6 +48,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
   with only a list command was written as a quoted string, which failed to run.
   In files exported earlier, replace values like `"['ruff', 'check']"` with
   `{ cmd = ["ruff", "check"] }`, or export them again.
+- Leave dependencies out of `conda task run --dry-run --skip-deps`. They were
+  listed as "Would run", although `--skip-deps` skips them.
 
 ## 0.14.1 — 2026-12-19
 

@@ -420,7 +420,9 @@ def _execute_dry_run(
                 "Would run", "task", name, detail=rendered_cmds.get(name)
             )
         )
-        pending.extend((node, d.task) for d in reversed(tasks[name].depends_on))
+        pending.extend(
+            (node, d.task) for d in reversed(tasks[name].depends_on) if d.task in order
+        )
     console.print(tree)
     return 0
 

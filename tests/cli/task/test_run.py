@@ -103,12 +103,12 @@ def env_prefix_stub(monkeypatch):
 def dry_run_tree(tmp_path):
     """Return a function that dry-runs a task and gives its node in the tree."""
 
-    def run(manifest, task_name):
+    def run(manifest, task_name, **overrides):
         task_file = tmp_path / "conda.toml"
         task_file.write_text(manifest)
         printed = []
         console = SimpleNamespace(print=printed.append)
-        args = _run_args(task_file, task_name=task_name, dry_run=True)
+        args = _run_args(task_file, task_name=task_name, dry_run=True, **overrides)
         assert execute_run(args, console=console) == 0
         return printed[0].children[0]
 
@@ -174,6 +174,15 @@ def test_dry_run_tree_shows_shared_command_detail_once(dry_run_tree):
     assert len(root.children) == 32
     assert all("leaf" in child.label for child in root.children)
     assert sum(command in child.label for child in root.children) == 1
+
+
+@pytest.mark.parametrize(
+    ("skip_deps", "expected"), [(False, 1), (True, 0)], ids=["with-deps", "skip-deps"]
+)
+def test_dry_run_tree_shows_only_tasks_that_run(dry_run_tree, skip_deps, expected):
+    manifest = "[tasks]\nlint = 'ruff check'\ncheck = ['lint']\n"
+    root = dry_run_tree(manifest, "check", skip_deps=skip_deps)
+    assert len(root.children) == expected
 
 
 def test_execute_run_dry_run_alias(tmp_path, capsys):
