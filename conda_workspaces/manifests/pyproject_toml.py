@@ -9,6 +9,7 @@ tables in order:
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import tomlkit
@@ -268,12 +269,9 @@ class PyprojectTomlParser(ManifestParser):
                     project=canonicalize_name(project.get("name", "")),
                     extras=extra_resolver,
                 ):
-                    dependency = PyPIDependency(
+                    dependency = replace(
+                        PyPIDependency.from_requirement(requirement),
                         name=canonicalize_name(requirement.name),
-                        spec=str(requirement.specifier),
-                        extras=tuple(sorted(requirement.extras)),
-                        url=requirement.url,
-                        marker=str(requirement.marker) if requirement.marker else None,
                     )
                     seen = feature.requirements.get(dependency.key)
                     feature.requirements[dependency.key] = (
@@ -316,24 +314,15 @@ class PyprojectTomlParser(ManifestParser):
             elif canonicalize_name(item.name) != project:
                 yield item
                 continue
-            else:
+            elif item.marker is None:
                 references = [(extras, extra) for extra in sorted(item.extras)]
-                if item.marker is not None:
-                    raise WorkspaceParseError(
-                        path,
-                        f"'{item}' refers to the project itself and cannot have an"
-                        " environment marker.",
-                    )
+            else:
+                raise WorkspaceParseError(
+                    path,
+                    f"'{item}' refers to the project itself and cannot have an"
+                    " environment marker.",
+                )
             for source, reference in references:
-                if (
-                    source is extras
-                    and canonicalize_name(reference) not in extras.dependency_groups
-                ):
-                    raise WorkspaceParseError(
-                        path,
-                        f"'{item}' names an extra that is not in"
-                        " [project.optional-dependencies].",
-                    )
                 yield from self.expand_requirements(
                     source,
                     reference,

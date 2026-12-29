@@ -71,9 +71,7 @@ def config_to_toml(
             ),
         )
 
-    if default_feature and (
-        pypi_dependencies := default_feature.pypi_dependencies_for_toml()
-    ):
+    if default_feature and (pypi_dependencies := default_feature.pypi_table()):
         doc.add("pypi-dependencies", tomlkit.item(pypi_dependencies))
 
     if default_feature and (
@@ -231,7 +229,7 @@ def _add_feature(
             ),
         )
 
-    if pypi_dependencies := feature.pypi_dependencies_for_toml():
+    if pypi_dependencies := feature.pypi_table():
         feat_tbl.add("pypi-dependencies", pypi_dependencies)
 
     if feature.channels:

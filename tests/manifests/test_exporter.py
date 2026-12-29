@@ -554,15 +554,3 @@ def test_export_keeps_pypi_markers(
 
     dependency = config.features["default"].pypi_dependencies["foo"]
     assert str(dependency) == 'foo>=1; python_version < "3.13"'
-
-
-def test_export_rejects_split_pypi_markers(parsers: dict[str, ManifestParser]) -> None:
-    env = make_env(
-        "linux-64",
-        pypi_specs=(
-            "foo<2; python_version < '3.13'",
-            "foo>=2; python_version >= '3.13'",
-        ),
-    )
-    with pytest.raises(ValueError, match="different environment markers"):
-        parsers["conda-toml"].export([env])

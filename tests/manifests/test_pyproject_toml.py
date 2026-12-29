@@ -377,7 +377,7 @@ def test_selected_dependency_group(
         ('dev = [{include-group = "dev"}]', "cycle: dev -> dev"),
         ('dev = [{include-group = "nope"}]', "'nope' not found"),
         ('dev = ["not a requirement!"]', "Expected"),
-        ('dev = ["my-app[test]"]', "not in .project.optional-dependencies."),
+        ('dev = ["my-app[test]"]', "not found"),
         ("dev = ['my-app[test]; os_name == \"nt\"']", "cannot have an environment"),
     ],
     ids=[

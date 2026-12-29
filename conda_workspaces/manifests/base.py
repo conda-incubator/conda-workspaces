@@ -751,6 +751,7 @@ class ManifestParser(ABC):
             per_platform_conda[env.platform] = conda_row
 
             pypi_row: dict[str, Any] = {}
+            pypi: dict[str, PyPIDependency] = {}
             for raw in env.external_packages.get("pip", []):
                 try:
                     req = Requirement(raw)
@@ -763,22 +764,9 @@ class ManifestParser(ABC):
                     raise ValueError(
                         "Cannot export an invalid PyPI dependency."
                     ) from None
-                if req.name in pypi_row and (
-                    req.marker or "env-markers" in str(pypi_row[req.name])
-                ):
-                    raise ValueError(
-                        f"PyPI dependency '{req.name}' is listed more than once with"
-                        " different environment markers, which a manifest table"
-                        " cannot hold."
-                    )
-                dependency = PyPIDependency(
-                    name=req.name,
-                    spec=str(req.specifier),
-                    extras=tuple(sorted(req.extras)),
-                    url=req.url,
-                    marker=str(req.marker) if req.marker else None,
-                )
-                pypi_row[req.name] = dependency.to_manifest_toml()
+                dependency = PyPIDependency.from_requirement(req)
+                pypi[dependency.key] = dependency
+            pypi_row |= PyPIDependency.to_table(pypi.values())
             per_platform_pypi[env.platform] = pypi_row
 
         common_conda = cls._intersect_rows(per_platform_conda)

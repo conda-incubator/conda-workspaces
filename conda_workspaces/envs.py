@@ -422,8 +422,8 @@ def _build_pypi_specs(
             raise SolveError(
                 resolved.name,
                 f"The requirements for '{dep.name}' depend on the Python version."
-                f" Narrow the 'python' dependency so that only one applies, or add"
-                f" a conda dependency on '{conda_name}'.",
+                f" Narrow the 'python' dependency so that only one of them applies,"
+                f" or add a conda dependency on '{conda_name}'.",
             )
         spec = MatchSpec(f"{conda_name}{dep.spec}" if dep.spec else conda_name)
         if dep.extras:

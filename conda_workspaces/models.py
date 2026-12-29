@@ -17,7 +17,6 @@ import re
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field, fields, replace
 from functools import lru_cache
-from itertools import groupby
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, ClassVar
 from urllib.parse import unquote_to_bytes, urlsplit
@@ -29,6 +28,8 @@ from packaging.utils import canonicalize_name
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
     from typing import Any
+
+    from packaging.requirements import Requirement
 
 from conda.base.constants import KNOWN_SUBDIRS
 from conda.base.context import context as conda_context
@@ -335,13 +336,6 @@ class PyPIDependency:
     depends on the Python version, as a conda condition for the solver.
     """
 
-    # conda platform -> sys_platform, platform_system, os_name
-    MARKER_SYSTEMS: ClassVar[dict[str, tuple[str, str, str]]] = {
-        "linux": ("linux", "Linux", "posix"),
-        "osx": ("darwin", "Darwin", "posix"),
-        "win": ("win32", "Windows", "nt"),
-    }
-
     name: str
     spec: str = ""
     extras: tuple[str, ...] = ()
@@ -354,6 +348,30 @@ class PyPIDependency:
     url: str | None = None
     marker: str | None = None
     when: str | None = None
+
+    @classmethod
+    def from_requirement(cls, requirement: Requirement) -> PyPIDependency:
+        """Convert a parsed PEP 508 requirement."""
+        return cls(
+            name=requirement.name,
+            spec=str(requirement.specifier),
+            extras=tuple(sorted(requirement.extras)),
+            url=requirement.url,
+            marker=str(requirement.marker) if requirement.marker else None,
+        )
+
+    @staticmethod
+    def to_table(dependencies: Iterable[PyPIDependency]) -> dict[str, object]:
+        """Return a manifest table, which holds one entry per package."""
+        table: dict[str, object] = {}
+        for dependency in dependencies:
+            if dependency.name in table:
+                raise CondaWorkspacesError(
+                    f"'{dependency.name}' is listed more than once with different"
+                    " environment markers, which a manifest table cannot hold."
+                )
+            table[dependency.name] = dependency.to_manifest_toml()
+        return table
 
     @property
     def key(self) -> str:
@@ -409,8 +427,8 @@ class PyPIDependency:
         spec = VersionSpec(version)
         return tuple(
             minor
-            for minor in range(41)
-            if any(spec.match(f"3.{minor}.{patch}") for patch in range(41))
+            for minor in range(31)
+            if any(spec.match(f"3.{minor}.{patch}") for patch in range(31))
         )
 
     def for_platform(
@@ -424,16 +442,19 @@ class PyPIDependency:
         if self.marker is None:
             return self
         system, _, arch = subdir.partition("-")
-        sys_platform, platform_system, os_name = self.MARKER_SYSTEMS.get(
-            system, (system, system.capitalize(), "posix")
-        )
-        machines = {"win-64": "AMD64", "win-arm64": "ARM64"}
+        sys_platform, platform_system, os_name = {
+            "linux": ("linux", "Linux", "posix"),
+            "osx": ("darwin", "Darwin", "posix"),
+            "win": ("win32", "Windows", "nt"),
+        }.get(system, (system, system, "posix"))
+        machine = {"64": "x86_64", "32": "x86"}.get(arch, arch)
+        if system == "win":
+            machine = {"64": "AMD64", "arm64": "ARM64"}.get(arch, machine)
         environment = {
             "sys_platform": sys_platform,
             "platform_system": platform_system,
             "os_name": os_name,
-            "platform_machine": machines.get(subdir)
-            or {"64": "x86_64", "32": "x86"}.get(arch, arch),
+            "platform_machine": machine,
             "platform_release": "",
             "platform_version": "",
             "implementation_name": "cpython",
@@ -441,32 +462,25 @@ class PyPIDependency:
         }
         version = python.get_raw_value("version") if python is not None else None
         minors = self.python_minors(version or "*") or self.python_minors("*")
-        marker = Marker(self.marker)
-        # shortcut: compares patch releases as X.Y.0, split runs further if
-        # markers on python_full_version need to tell patch releases apart.
-        runs = [
-            (matches, list(run))
-            for matches, run in groupby(
-                minors,
-                lambda minor: marker.evaluate(
-                    {
-                        **environment,
-                        "python_version": f"3.{minor}",
-                        "python_full_version": f"3.{minor}.0",
-                    }
-                ),
+        # shortcut: treats every patch release as X.Y.0, check each patch if
+        # markers on python_full_version need to tell them apart.
+        matching = [
+            minor
+            for minor in minors
+            if Marker(self.marker).evaluate(
+                {
+                    **environment,
+                    "python_version": f"3.{minor}",
+                    "python_full_version": f"3.{minor}.0",
+                }
             )
         ]
-        if len(runs) == 1:
-            return replace(self, marker=None) if runs[0][0] else None
-        ranges = []
-        for matches, run in runs:
-            if not matches:
-                continue
-            lower = [f">=3.{run[0]}"] if run[0] != minors[0] else []
-            upper = [f"<3.{run[-1] + 1}"] if run[-1] != minors[-1] else []
-            ranges.append(",".join(lower + upper))
-        return replace(self, when=f"python {'|'.join(ranges)}")
+        if not matching:
+            return None
+        if len(matching) == len(minors):
+            return replace(self, marker=None)
+        when = "|".join(f"3.{minor}.*" for minor in matching)
+        return replace(self, when=f"python {when}")
 
     def redacted(self) -> PyPIDependency:
         """Return a copy safe to include in diagnostic output."""
@@ -531,19 +545,11 @@ class Feature:
     def is_default(self) -> bool:
         return self.name == self.DEFAULT_NAME
 
-    def pypi_dependencies_for_toml(self) -> dict[str, str | dict[str, object]]:
+    def pypi_table(self) -> dict[str, object]:
         """Return *requirements* and PyPI dependencies as one manifest table."""
-        table: dict[str, str | dict[str, object]] = {}
-        for requirement in self.requirements.values():
-            if requirement.name in table:
-                raise CondaWorkspacesError(
-                    f"'{requirement.name}' is listed more than once with different"
-                    " environment markers, which a manifest table cannot hold."
-                )
-            table[requirement.name] = requirement.to_manifest_toml()
-        for name, dependency in self.pypi_dependencies.items():
-            table[name] = dependency.to_manifest_toml()
-        return table
+        explicit = {canonicalize_name(name) for name in self.pypi_dependencies}
+        shared = [r for r in self.requirements.values() if r.name not in explicit]
+        return PyPIDependency.to_table([*shared, *self.pypi_dependencies.values()])
 
 
 @dataclass

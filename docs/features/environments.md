@@ -226,23 +226,22 @@ tools say `numpy>=1.26` while the workspace installs a specific conda build of
 NumPy. Entries in `[pypi-dependencies]` still have to agree with the conda
 dependencies.
 
-A reference to the project's own extras, such as `my-project[plot]`, adds the
-requirements of those extras. It does not install the project. To do that, add
-the project as a [path dependency](#pypi-dependencies).
+A reference to the project's own extras, such as `my-project[plot]`, adds their
+requirements but doesn't install the project. For that, add the project as a
+[path dependency](#pypi-dependencies).
 
 ### Environment markers
 
 Markers such as `sys_platform == 'win32'` are checked for each platform the
 workspace locks. Markers on the Python version are checked against the workspace's
-`python` dependency. If both outcomes are still possible, the solver decides once
-it has picked a Python version. Only the rattler solver can do that. Others, such
-as libmamba, install the package on every Python version, and conda-workspaces
-prints a warning.
+`python` dependency. If that leaves both outcomes open, the solver decides once it
+has picked a Python version. This needs the rattler solver. libmamba ignores the
+condition and always installs the package, so conda-workspaces prints a warning.
 
-conda can't solve for a package that is listed more than once with different
-conditions, such as `numpy<2; python_version < '3.12'` next to
-`numpy>=2; python_version >= '3.12'`. Narrow the `python` dependency so that only
-one applies, or add a conda dependency on the package.
+conda can't solve for one package under two conditions, such as
+`numpy<2; python_version < '3.12'` next to `numpy>=2; python_version >= '3.12'`.
+Narrow the `python` dependency so that only one of them applies, or add a conda
+dependency on the package.
 
 See the [PyPI dependencies tutorial](../tutorials/pypi-dependencies.md)
 for a full walkthrough including editable installs and troubleshooting.

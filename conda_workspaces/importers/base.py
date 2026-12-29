@@ -135,7 +135,7 @@ class ManifestImporter(ABC):
         """Extract PyPI dependencies from ``pip:`` entries in a package list."""
         if not isinstance(packages, list):
             raise ValueError("Manifest dependencies must be a list.")
-        pypi: dict[str, object] = {}
+        pypi: dict[str, PyPIDependency] = {}
         for pkg in packages:
             if isinstance(pkg, str):
                 continue
@@ -164,21 +164,9 @@ class ManifestImporter(ABC):
                     raise ValueError(
                         "Cannot import direct PyPI package sources safely."
                     )
-                if req.name in pypi and (
-                    req.marker or "env-markers" in str(pypi[req.name])
-                ):
-                    raise ValueError(
-                        f"Cannot import '{req.name}' more than once with different"
-                        " environment markers."
-                    )
-                dependency = PyPIDependency(
-                    name=req.name,
-                    spec=str(req.specifier),
-                    extras=tuple(sorted(req.extras)),
-                    marker=str(req.marker) if req.marker else None,
-                )
-                pypi[req.name] = dependency.to_manifest_toml()
-        return pypi
+                dependency = PyPIDependency.from_requirement(req)
+                pypi[dependency.key] = dependency
+        return PyPIDependency.to_table(pypi.values())
 
     @staticmethod
     def redact_channels(channels: object) -> list[str]:
