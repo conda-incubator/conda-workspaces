@@ -78,7 +78,10 @@ def resolve_tasks_for_host(
 
     Shared by ``conda task run`` and ``conda task list``. A workspace can give
     this machine's subdir another name, which target tables can refer to.
+    Loading it is slow, so it is skipped when no task has a target table.
     """
+    if not any(task.platforms for task in tasks.values()):
+        return tasks
     platform = subdir = context.subdir
     try:
         from ...manifests import detect_and_parse
