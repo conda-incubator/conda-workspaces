@@ -488,7 +488,18 @@ class PyPIDependency:
         return {key: value for key, value in fields.items() if value} or "*"
 
     def combined(self, other: PyPIDependency) -> PyPIDependency:
-        """Return this requirement with the limits and extras of *other* added."""
+        """Return this requirement with the limits and extras of *other* added.
+
+        Two different sources cannot be combined, so they are an error.
+        """
+        sources = [source for dep in (self, other) if (source := dep.path or dep.url)]
+        if len(set(sources)) > 1:
+            raise CondaWorkspacesError(
+                redact_url_text(
+                    f"'{self.name}' has two different sources, {' and '.join(sources)}."
+                    " List only one of them."
+                )
+            )
         limits = {
             limit.strip()
             for spec in (self.spec, other.spec)

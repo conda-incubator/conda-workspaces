@@ -580,7 +580,9 @@ the project's own extras are expanded. Version limits add to those of
 `pypi-dependencies` entries and conda dependencies for the same package. If the
 requirement or the `pypi-dependencies` entry names a path, Git repository or URL,
 the `pypi-dependencies` entry is used. A conda dependency replaces a requirement
-that names such a source or depends on the Python version.
+that names such a source or depends on the Python version. Two different sources
+for one package in the same group or extra are an error, and so are different
+sources in one environment unless such an entry or conda dependency replaces them.
 
 When both `conda.toml` and `pyproject.toml` exist in the same
 directory, `conda.toml` wins.  When a `pyproject.toml` contains both

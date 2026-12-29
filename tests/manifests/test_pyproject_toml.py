@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from conda.models.match_spec import MatchSpec
 
-from conda_workspaces.exceptions import WorkspaceParseError
+from conda_workspaces.exceptions import CondaWorkspacesError, WorkspaceParseError
 from conda_workspaces.manifests.pyproject_toml import PyprojectTomlParser
 
 
@@ -445,7 +445,7 @@ def dependency_group_manifest(tmp_path):
         ),
         (
             """dev = [
-                "a @ ./a", "a>=1",
+                "a @ ./a", "a>=1", "a @ ./a",
                 "b>=1", "b @ ./b",
                 "c @ https://example.com/c.whl", "c>=1",
                 "d>=1", "d @ https://example.com/d.whl",
@@ -457,6 +457,14 @@ def dependency_group_manifest(tmp_path):
                 "c @ https://example.com/c.whl",
                 "d @ https://example.com/d.whl",
             ],
+        ),
+        (
+            """dev = [
+                "foo @ ./linux ; sys_platform == 'linux'",
+                "foo @ ./win ; sys_platform == 'win32'",
+            ]""",
+            "",
+            ["foo @ ./linux"],
         ),
         (
             'dev = ["pytest>=7", "torch @ https://example.com/torch.whl", "ruff"]',
@@ -503,6 +511,7 @@ def dependency_group_manifest(tmp_path):
         "adds-to-pypi-table",
         "pypi-table-source-wins",
         "repeats-keep-source",
+        "source-per-platform",
         "conda-dependency-replaces-source",
         "conda-keeps-explicit-pypi-table",
         "unselected-group-ignored",
@@ -533,6 +542,8 @@ def test_selected_dependency_group(
         ("dev = ['my-app[test]; os_name == \"nt\"']", "can only name extras"),
         ('dev = ["my-app[test]>=1"]', "can only name extras"),
         ('dev = ["my-app @ https://u:hunter2@a.com/b"]', "'my-app @ https://a.com/b'"),
+        ('dev = ["foo @ ./a", "foo @ ./b"]', "'foo' .* sources, ./a and ./b"),
+        ('dev = ["foo @ ./a", "foo @ https://a.com/b"]', "./a and https://a.com/b"),
     ],
     ids=[
         "cycle",
@@ -542,6 +553,8 @@ def test_selected_dependency_group(
         "self-reference-marker",
         "self-reference-version",
         "self-reference-url",
+        "different-paths",
+        "path-and-url",
     ],
 )
 def test_selected_dependency_group_error(
@@ -602,6 +615,23 @@ def test_dependency_groups_in_one_environment_all_apply(
     assert config.resolution_work_items(both) == (
         config.resolution_work_items(config.environments["plain"]) + 2 + 3 + 2
     )
+
+
+def test_dependency_groups_in_one_environment_reject_different_sources(
+    parser, dependency_group_manifest
+):
+    groups = 'dev = ["foo @ ./a"]\ntest = ["foo @ https://u:hunter2@a.com/b"]'
+    config = parser.parse(dependency_group_manifest(groups))
+
+    dev = config.merged_pypi_dependencies(config.environments["dev"], "linux-64")
+    assert list(map(str, dev.values())) == ["foo @ ./a"]
+    with pytest.raises(CondaWorkspacesError, match="./a and https://a.com/b"):
+        config.merged_pypi_dependencies(config.environments["both"], "linux-64")
+
+    table = '[tool.conda.pypi-dependencies]\nfoo = { path = "./c" }'
+    config = parser.parse(dependency_group_manifest(groups, table))
+    both = config.merged_pypi_dependencies(config.environments["both"], "linux-64")
+    assert list(map(str, both.values())) == ["foo @ ./c"]
 
 
 def test_nested_dependency_group_includes_expand_once(
