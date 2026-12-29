@@ -2541,6 +2541,8 @@ def test_import_pyproject_keeps_python_requirements(tmp_path: Path) -> None:
         ),
         '[tool.conda.feature.dev.pypi-dependencies]\nfoo = { path = "./foo" }\n',
         '[tool.conda.dependencies]\nlinked = "*"\n',
+        '[tool.conda.feature.test.dependencies]\nlinked = "*"\n',
+        '[tool.conda.feature.dev.pypi-dependencies]\nBar = { path = "./bar" }\n',
     ],
     ids=[
         "default",
@@ -2551,6 +2553,8 @@ def test_import_pyproject_keeps_python_requirements(tmp_path: Path) -> None:
         "environment-target",
         "source",
         "conda-replaces-url",
+        "conda-in-another-feature",
+        "other-spelling",
     ],
 )
 def test_import_pyproject_keeps_limits_of_every_group(
