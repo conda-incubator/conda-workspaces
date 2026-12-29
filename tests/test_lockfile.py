@@ -6592,6 +6592,24 @@ def test_satisfiability_checks_python_markers(
     assert reason in result.reason
 
 
+def test_satisfiability_skips_python_markers_without_python(
+    satisfiability_config_factory, lockfile_data_factory
+) -> None:
+    """Without a locked Python, no marker on its version can apply."""
+    config = satisfiability_config_factory(platforms=["linux-64"], deps={})
+    marker = "python_version < '3.11'"
+    config.features["default"].requirements = {
+        marker: PyPIDependency(name="tomli", marker=marker)
+    }
+    data = lockfile_data_factory()
+    data["packages"] = []
+    data["environments"]["default"]["packages"] = {"linux-64": []}
+
+    result = check_lockfile_satisfiability(config, data, "linux-64")
+
+    assert result.status == LockfileStatus.UP_TO_DATE
+
+
 @pytest.mark.parametrize(
     ("url", "secrets"),
     [

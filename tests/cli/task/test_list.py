@@ -80,6 +80,27 @@ def test_list_shows_tasks_for_this_platform(tmp_path, monkeypatch):
     }
 
 
+def test_list_uses_platform_name_of_default_environment(tmp_path, monkeypatch):
+    """The workspace names this platform, and the tasks are listed by name."""
+    monkeypatch.setattr(Context, "subdir", "linux-64")
+    path = tmp_path / "conda.toml"
+    path.write_text(
+        '[workspace]\nname = "test"\nchannels = []\n'
+        'platforms = [{ name = "gpu", platform = "linux-64" }]\n\n'
+        '[tasks]\ntrain = "python train.py"\nbuild = "make"\n\n'
+        '[target.gpu.tasks]\ntrain = "python train.py --gpu"\n'
+    )
+
+    console, buf = _make_console()
+    execute_list(_list_args(path, use_json=True), console=console)
+
+    tasks = json.loads(buf.getvalue())["tasks"]
+    assert [(name, task["cmd"]) for name, task in tasks.items()] == [
+        ("build", "make"),
+        ("train", "python train.py --gpu"),
+    ]
+
+
 @pytest.mark.parametrize(
     ("target", "reads"),
     [("", 0), ('\n[target.unix.tasks]\nbuild = "make -j4"\n', 1)],

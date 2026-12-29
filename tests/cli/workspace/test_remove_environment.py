@@ -289,8 +289,12 @@ depends-on = [{task = "prepare", environment = "test"}]
             '[tasks]\ncheck = "pytest"\n\n[target.linux-64.tasks.check]',
             "Task 'check' target 'linux-64'",
         ),
+        (
+            '[tasks.check.target.linux-64]\ncmd = "pytest -x"\n\n[tasks.check]',
+            "Task 'check'",
+        ),
     ],
-    ids=["task", "target"],
+    ids=["task", "target", "task-with-override"],
 )
 def test_remove_all_rejects_reference_from_separate_task_manifest(
     removal_workspace: Path,

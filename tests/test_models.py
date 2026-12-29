@@ -294,8 +294,14 @@ def test_redact_channel_name_and_url(
             "https://packages.example.test/conda-forge",
         ),
         ("defaults", "defaults", "defaults"),
+        # Its URL still has the short name after someone sets up a mirror.
+        (
+            "https://conda.anaconda.org/mirrored",
+            "mirrored",
+            "https://conda.anaconda.org/mirrored",
+        ),
     ],
-    ids=["named", "url", "custom-channel", "same-name-elsewhere", "group"],
+    ids=["named", "url", "custom-channel", "same-name-elsewhere", "group", "mirrored"],
 )
 def test_channel_names_ignore_groups(
     grouped_channels: None,
@@ -818,14 +824,25 @@ def test_last_matching_target_wins(targets: tuple[str, ...]) -> None:
     assert task.resolve_for_platform("linux-64", "gpu").cmd == "2"
 
 
-def test_resolution_work_counts_every_target_table() -> None:
+@pytest.mark.parametrize("owner", ["environment", "feature"])
+@pytest.mark.parametrize(
+    "targets",
+    [
+        {f"win-{i}": {} for i in range(50)},
+        {"linux-64": {f"package-{i}": MatchSpec(f"package-{i}") for i in range(50)}},
+    ],
+    ids=["other-platforms", "merged-packages"],
+)
+def test_resolution_work_counts_every_target_table(
+    owner: str, targets: dict[str, dict[str, MatchSpec]]
+) -> None:
     """Tables for other platforms cost work too, because each name is compared."""
-    environment = Environment(
-        name="default",
-        target_conda_dependencies={f"win-{i}": {} for i in range(50)},
-    )
+    environment, feature = Environment(name="default"), Feature(name="default")
+    tables = {"environment": environment, "feature": feature}
+    tables[owner].target_conda_dependencies = targets
+    config = WorkspaceConfig(features={"default": feature})
 
-    assert WorkspaceConfig().resolution_work_items(environment, "linux-64") > 50
+    assert config.resolution_work_items(environment, "linux-64") > 50
 
 
 @pytest.mark.parametrize(
@@ -965,8 +982,19 @@ def test_task_override(kwargs, attr, expected):
             {"a": "x", "b": "z"},
         ),
         ([TaskArg(name="path")], ["{{ x }}"], {"path": "{{ x }}"}),
+        ([TaskArg(name="path", choices=["a", "b"])], ["b"], {"path": "b"}),
+        ([TaskArg(name="path")], ["src/", "extra"], {"path": "src/"}),
     ],
-    ids=["no-args", "default", "override", "mixed", "named", "not-a-template"],
+    ids=[
+        "no-args",
+        "default",
+        "override",
+        "mixed",
+        "named",
+        "not-a-template",
+        "choice",
+        "extra-value-ignored",
+    ],
 )
 def test_task_resolve_args(args, values, expected):
     assert Task(name="t", cmd="echo", args=args).resolve_args(values) == expected
@@ -1104,6 +1132,8 @@ def test_resolve_platform_error_recognizes_excluded_custom_name(
         ("python_version < '3.11'", "linux-64", "python >=3.9", "python 3.9.*|3.10.*"),
         ("python_version >= '3.29'", "linux-64", None, "python 3.29.*|3.30.*"),
         ("python_version == '3.12'", "linux-64", None, "python 3.12.*"),
+        # No known version fits, so the solver has to report the conflict.
+        ("python_version == '3.12'", "linux-64", "python 4.*", "python 3.12.*"),
         (
             "python_version != '3.12'",
             "linux-64",

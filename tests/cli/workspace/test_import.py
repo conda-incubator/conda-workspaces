@@ -1349,6 +1349,7 @@ platforms = ["linux-64", "osx-arm64", "win-64"]
 [{prefix}tasks]
 clean = "rm -rf build"
 build = {{ cmd = "make", depends-on = ["clean"] }}
+lint = "ruff check"
 
 [{prefix}target.linux.tasks]
 build = "make linux"
@@ -2539,6 +2540,7 @@ def test_import_pyproject_keeps_python_requirements(tmp_path: Path) -> None:
             "[tool.conda.environments.dev.target.win-64.pypi-dependencies]\n"
             'foo = "<8"\n'
         ),
+        '[tool.conda.environments.dev.target."*".pypi-dependencies]\nfoo = "<9"\n',
         '[tool.conda.feature.dev.pypi-dependencies]\nfoo = { path = "./foo" }\n',
         '[tool.conda.dependencies]\nlinked = "*"\n',
         '[tool.conda.feature.test.dependencies]\nlinked = "*"\n',
@@ -2551,6 +2553,7 @@ def test_import_pyproject_keeps_python_requirements(tmp_path: Path) -> None:
         "feature-target",
         "environment",
         "environment-target",
+        "environment-every-target",
         "source",
         "conda-replaces-url",
         "conda-in-another-feature",
@@ -2589,6 +2592,25 @@ def test_import_pyproject_keeps_limits_of_every_group(
         }
 
     assert resolved(imported) == resolved(source)
+
+
+def test_import_pyproject_lists_shared_limits_once(tmp_path: Path) -> None:
+    """Limits that are the same on every platform need no target tables."""
+    source = tmp_path / "pyproject.toml"
+    source.write_text(
+        '[dependency-groups]\ndev = ["foo>=1"]\n'
+        '[tool.conda.workspace]\nchannels = []\nplatforms = ["linux-64", "win-64"]\n'
+        '[tool.conda.environments.dev]\nfeatures = ["dev"]\n'
+        '[tool.conda.environments.dev.pypi-dependencies]\nfoo = "<9"\n',
+        encoding="utf-8",
+    )
+
+    imported = find_importer(source).convert(source).unwrap()
+
+    assert imported["environments"]["dev"] == {
+        "features": ["dev"],
+        "pypi-dependencies": {"foo": {"version": "<9,>=1"}},
+    }
 
 
 @pytest.mark.parametrize("table", ["pypi-dependencies", "dependencies"])
