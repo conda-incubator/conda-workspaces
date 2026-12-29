@@ -17,6 +17,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
   `[project.optional-dependencies]` as features of the same name, as pixi does.
   References to the project's own extras, such as `my-project[test]`, are
   expanded.
+- Use `requires-python` from `[project]` as the `python` dependency of a
+  workspace defined in `pyproject.toml`. A `python` dependency in the workspace
+  configuration takes precedence. If your workspace had no `python` dependency,
+  run `conda workspace lock` after upgrading. (#244)
 - Support environment markers on PyPI dependencies, including `env-markers` in
   `[pypi-dependencies]` tables.
 

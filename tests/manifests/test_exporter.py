@@ -624,6 +624,33 @@ colorama = ">=0.4"
     assert resolved(parser.parse(path)) == before
 
 
+@pytest.mark.parametrize(
+    "exported, expected",
+    [
+        ("python >=3.11,<4", {"numpy": "*"}),
+        ("python 3.12.*", {"numpy": "*", "python": "3.12.*"}),
+    ],
+    ids=["same-range", "narrower"],
+)
+def test_pyproject_merge_export_leaves_out_requires_python(
+    parsers: dict[str, ManifestParser],
+    tmp_path: Path,
+    exported: str,
+    expected: dict[str, str],
+) -> None:
+    """A copied range would override ``requires-python`` after it changes."""
+    path = tmp_path / "pyproject.toml"
+    path.write_text('[project]\nrequires-python = ">= 3.11, < 4"\n', encoding="utf-8")
+    parser = parsers["pyproject-toml"]
+
+    merged = parser.merge_export(
+        path, parser.export([make_env("linux-64", conda_specs=(exported, "numpy"))])
+    )
+
+    dependencies = tomlkit.loads(merged).unwrap()["tool"]["conda"]["dependencies"]
+    assert dependencies == expected
+
+
 def test_pyproject_merge_export_drops_emptied_tables(
     parsers: dict[str, ManifestParser], tmp_path: Path
 ) -> None:

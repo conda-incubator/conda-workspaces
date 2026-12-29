@@ -239,9 +239,10 @@ environment marker.
 
 Markers such as `sys_platform == 'win32'` are checked for each platform the
 workspace locks. Markers on the Python version are checked against the workspace's
-`python` dependency. If that leaves both outcomes open, the solver decides once it
-has picked a Python version. This needs the rattler solver. libmamba ignores the
-condition and always installs the package, so conda-workspaces prints a warning.
+`python` dependency, or `requires-python` if there is none. If that leaves both
+outcomes open, the solver decides once it has picked a Python version. This needs
+the rattler solver. libmamba ignores the condition and always installs the
+package, so conda-workspaces prints a warning.
 
 conda can't solve for one package under two conditions, such as
 `numpy<2; python_version < '3.12'` next to `numpy>=2; python_version >= '3.12'`.

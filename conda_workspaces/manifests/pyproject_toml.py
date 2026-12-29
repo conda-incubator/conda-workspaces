@@ -25,7 +25,13 @@ from ..exceptions import (
     TaskNotFoundError,
     WorkspaceParseError,
 )
-from ..models import Feature, PyPIDependency, WorkspaceConfig, redact_url_text
+from ..models import (
+    Feature,
+    MatchSpec,
+    PyPIDependency,
+    WorkspaceConfig,
+    redact_url_text,
+)
 from ..paths import atomic_write_text
 from .base import ManifestParser
 from .normalize import parse_feature_tasks, parse_tasks_and_targets
@@ -166,9 +172,10 @@ class PyprojectTomlParser(ManifestParser):
         return tomlkit.dumps(doc)
 
     def drop_project_requirements(self, doc: tomlkit.TOMLDocument) -> None:
-        """Drop exported PyPI entries that the project metadata already provides.
+        """Drop exported entries that the project metadata already provides.
 
-        A copy would keep its limits when ``project.dependencies`` change.
+        A copy would keep its limits when ``project.dependencies`` or
+        ``requires-python`` change.
         """
         config = self.parse_data(doc.unwrap(), Path("pyproject.toml"))
         default = config.features[Feature.DEFAULT_NAME]
@@ -187,6 +194,8 @@ class PyprojectTomlParser(ManifestParser):
 
         expected = resolved()
         conda = cast("Table", doc["tool"])["conda"]
+        if default.conda_dependencies.get("python") == self.requires_python(doc):
+            conda.get("dependencies", {}).pop("python", None)
         targets = conda.get("target", {})
         for table, entries in (
             (conda, default.pypi_dependencies),
@@ -264,6 +273,12 @@ class PyprojectTomlParser(ManifestParser):
         self.add_python_requirements(config, data, path)
         return config
 
+    def requires_python(self, data: dict[str, Any]) -> MatchSpec | None:
+        """Return ``project.requires-python`` as a conda dependency."""
+        version = data.get("project", {}).get("requires-python")
+        # MatchSpec(version=...) misreads "==3.11.*" and rejects spaces.
+        return MatchSpec(f"python {version}") if version else None
+
     def add_python_requirements(
         self,
         config: WorkspaceConfig,
@@ -271,6 +286,9 @@ class PyprojectTomlParser(ManifestParser):
         path: Path,
     ) -> None:
         """Add requirements from the standard Python tables to features.
+
+        ``project.requires-python`` is the default feature's ``python``
+        dependency unless that feature has its own.
 
         ``project.dependencies`` and a group or extra named ``default`` join the
         default feature. Other extras and PEP 735 groups become features of the
@@ -288,6 +306,11 @@ class PyprojectTomlParser(ManifestParser):
                 raise WorkspaceParseError(path, f"[{table}] must be a table.")
         groups, extras = tables.values()
         default = Feature.DEFAULT_NAME
+        conda_dependencies = config.features[default].conda_dependencies
+        if "python" not in conda_dependencies and (
+            python := self.requires_python(data)
+        ):
+            conda_dependencies["python"] = python
         try:
             # Extras have the same shape as groups, so one resolver reads both.
             group_resolver = DependencyGroupResolver(groups)
