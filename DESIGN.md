@@ -322,10 +322,9 @@ The plugins do not conflict:
 | conda-lockfiles | `rattler-lock-v6` | `pixi.lock` | `rattler-lock-v6` |
 | conda-workspaces | `conda-workspaces-lock-v1` | `conda.lock` | `conda-workspaces-lock-v1` |
 
-Both use the same rattler-lock v6 YAML structure, but the on-disk
-version byte differs. A tool can translate between `conda.lock` and
-`pixi.lock` by changing the version field and filename. A plain rename
-is not enough.
+`conda.lock` is based on rattler-lock v6, but the two aren't
+interchangeable. See the
+[`conda.lock` format](docs/reference/conda-lock.md) for the differences.
 
 ### conda-pypi integration
 

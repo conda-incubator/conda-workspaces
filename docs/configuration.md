@@ -88,13 +88,10 @@ exists, `conda task run` falls back to ad-hoc command execution.
 ## Lockfile format
 
 `conda workspace lock` and `conda workspace install` produce and
-consume `conda.lock`, conda-workspaces' own lockfile.  It is a
-derivative of rattler-lock v6 (`pixi.lock`): the YAML schema is the
-same, the converters in `conda-lockfiles` are reused, and only the
-on-disk `version` byte differs (`conda.lock` uses `version: 1`,
-`pixi.lock` uses `version: 6`). A tool can translate between the two
-lockfile names by changing that version field. A plain rename is not a
-valid conversion.
+consume `conda.lock`, conda-workspaces' own lockfile. It is based on
+rattler-lock v6, an earlier version of the `pixi.lock` format. See the
+[`conda.lock` format](reference/conda-lock.md) for its contents and
+differences.
 
 See [Plugin format names and
 aliases](reference/format-aliases.md) for the canonical and alias

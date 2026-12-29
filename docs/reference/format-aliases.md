@@ -40,6 +40,6 @@ These constants are defined in
 `export.py` import those definitions to keep the values consistent.
 
 For the normative description of the `conda.toml` format, including
-required fields, types, semantics, the `pyproject.toml` embedded form,
-and the `conda.lock` schema relationship, see the [`conda.toml`
-specification](conda-toml-spec.md).
+required fields, types, semantics, and the `pyproject.toml` embedded
+form, see the [`conda.toml` specification](conda-toml-spec.md). For
+`conda.lock`, see the [`conda.lock` format](conda-lock.md).
