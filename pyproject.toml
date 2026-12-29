@@ -22,12 +22,12 @@ classifiers = [
 ]
 dependencies = [
   # These are required but only available via conda, not PyPI:
-  # "conda >=26.5",
+  # "conda >=26.10",
   # "conda-lockfiles >=0.2.1",  # shares rattler-lock v6 schema with conda.lock
   #
   # These are optional (gracefully skipped when absent):
   # "conda-pypi >=0.9.0",         # PyPI dependency support
-  # "conda-rattler-solver >=0.1.0",  # solver backend for PyPI deps
+  # "conda-rattler-solver >=0.0.6",  # solver backend for PyPI deps
   "conda-spawn >=0.3.0",
   "jinja2 >=3.0",
   "packaging >=26.1",
@@ -106,10 +106,10 @@ platforms = ["linux-64", "osx-64", "osx-arm64", "win-64", "linux-aarch64"]
 
 [tool.pixi.dependencies]
 python = ">=3.11"
-conda = ">=26.5"
+conda = ">=26.10"
 conda-lockfiles = ">=0.2.1"
 conda-pypi = ">=0.9.0"
-conda-rattler-solver = ">=0.1.0"
+conda-rattler-solver = ">=0.0.6"
 conda-spawn = ">=0.3.0"
 
 [tool.pixi.pypi-dependencies]

@@ -24,7 +24,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 
 - Environments in a `pyproject.toml` workspace now include
   `project.dependencies`, so existing `conda.lock` files may be out of date.
-- Require conda 26.5, and conda-rattler-solver 0.1.0 for PyPI dependencies.
+- Require conda 26.10, which installs conda-pypi and conda-rattler-solver and
+  uses the rattler solver by default. PyPI extras and environment markers need
+  it.
 
 ### Fixed
 
