@@ -171,6 +171,15 @@ def test_dry_run_tree_bounds_dependency_expansion(dry_run_tree, shape):
         assert any("already shown" in node.label for node in nodes)
 
 
+def test_dry_run_tree_keeps_dependency_order(dry_run_tree):
+    manifest = "[tasks]\nfirst = 'a'\nsecond = 'b'\nall = ['first', 'second']\n"
+
+    first, second = dry_run_tree(manifest, "all").children
+
+    assert "first" in first.label
+    assert "second" in second.label
+
+
 def test_dry_run_tree_shows_shared_command_detail_once(dry_run_tree):
     command = "echo " + "large-command-" * 4096
     root = dry_run_tree(
@@ -598,12 +607,13 @@ def test_execute_run_single_zero_chrome(tmp_path, capsys, fake_shell):
     assert len(fake_shell.calls) == 1
 
 
-def test_execute_run_quiet(tmp_path, capsys, fake_shell):
+@pytest.mark.parametrize("dry_run", [False, True], ids=["run", "dry-run"])
+def test_execute_run_quiet(tmp_path, capsys, fake_shell, dry_run):
     """Quiet mode suppresses output."""
     task_file = tmp_path / "conda.toml"
     task_file.write_text('[tasks]\ngreet = "echo hello"\n')
 
-    result = execute_run(_run_args(task_file, quiet=True))
+    result = execute_run(_run_args(task_file, quiet=True, dry_run=dry_run))
 
     assert result == 0
     assert capsys.readouterr().out == ""

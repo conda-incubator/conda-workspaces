@@ -90,7 +90,9 @@ def grouped_channels(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]
         "  - https://repo.anaconda.com/pkgs/r\n"
         "  - conda-forge\n"
         "  - bioconda\n"
-        "  - conda-pypi\n",
+        "  - conda-pypi\n"
+        "custom_channels:\n"
+        "  mirrored: https://mirror.example.test\n",
         encoding="utf-8",
     )
     reset_context((condarc,))

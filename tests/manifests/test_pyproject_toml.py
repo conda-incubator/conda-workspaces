@@ -430,12 +430,33 @@ def dependency_group_manifest(tmp_path):
             ["my_py<1,>=0.5", "ruff"],
         ),
         (
-            'dev = ["foo[a]>=2", "bar>=1", "baz @ ./baz", "ruff"]',
+            'dev = ["foo[a]>=2", "bar[x]>=1", "baz @ ./baz", "qux[x]>=1", "ruff"]',
             (
                 '[tool.conda.pypi-dependencies]\nfoo = "*"\nbaz = ">=3"\n'
-                'bar = { path = "./bar" }'
+                'bar = { path = "./bar" }\nqux = { git = "https://example.com/qux" }'
             ),
-            ["bar @ ./bar", "baz>=3", "foo[a]>=2", "ruff"],
+            [
+                "bar @ ./bar",
+                "baz>=3",
+                "foo[a]>=2",
+                "qux @ git+https://example.com/qux",
+                "ruff",
+            ],
+        ),
+        (
+            """dev = [
+                "a @ ./a", "a>=1",
+                "b>=1", "b @ ./b",
+                "c @ https://example.com/c.whl", "c>=1",
+                "d>=1", "d @ https://example.com/d.whl",
+            ]""",
+            "",
+            [
+                "a @ ./a",
+                "b @ ./b",
+                "c @ https://example.com/c.whl",
+                "d @ https://example.com/d.whl",
+            ],
         ),
         (
             'dev = ["pytest>=7", "torch @ https://example.com/torch.whl", "ruff"]',
@@ -481,6 +502,7 @@ def dependency_group_manifest(tmp_path):
         "include-merges-repeats",
         "adds-to-pypi-table",
         "pypi-table-source-wins",
+        "repeats-keep-source",
         "conda-dependency-replaces-source",
         "conda-keeps-explicit-pypi-table",
         "unselected-group-ignored",
@@ -551,6 +573,13 @@ def test_dependency_group_joins_feature_with_other_spelling(parser, tmp_path):
     )
     with pytest.raises(WorkspaceParseError, match="matches several features"):
         parser.parse(path)
+
+    path.write_text(
+        path.read_text(encoding="utf-8").replace("Dev.Tools", "dev-tools"),
+        encoding="utf-8",
+    )
+    config = parser.parse(path)
+    assert config.environments["dev"].features == ["dev-tools"]
 
 
 def test_dependency_groups_in_one_environment_all_apply(

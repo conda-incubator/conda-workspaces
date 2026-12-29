@@ -1354,11 +1354,18 @@ python = ">=3.10"
     [(("linux-64", "unix"), True), (("unix", "linux-64"), False)],
     ids=["family-last", "platform-last"],
 )
+@pytest.mark.parametrize(
+    ("pypi", "table"),
+    [(False, "dependencies"), (True, "pypi-dependencies")],
+    ids=["conda", "pypi"],
+)
 def test_add_target_warns_when_later_table_wins(
     tmp_path: Path,
     rich_console: Console,
     targets: tuple[str, ...],
     overridden: bool,
+    pypi: bool,
+    table: str,
 ) -> None:
     path = tmp_path / "pixi.toml"
     path.write_text(
@@ -1369,7 +1376,8 @@ channels = ["conda-forge"]
 platforms = ["linux-64", "win-64"]
 """
         + "".join(
-            f'\n[target.{target}.dependencies]\nnumpy = ">=1"\n' for target in targets
+            f'\n[{target}{table}]\nnumpy = ">=1"\n'
+            for target in ("", *(f"target.{target}." for target in targets))
         ),
         encoding="utf-8",
     )
@@ -1378,12 +1386,14 @@ platforms = ["linux-64", "win-64"]
         manifest_file=path,
         specs=["numpy>=2"],
         platform="linux-64",
+        pypi=pypi,
     )
 
     assert execute_add(args, console=rich_console) == 0
 
     output = rich_console.file.getvalue()
-    assert ("[target.unix.dependencies] overrides" in output) is overridden
+    assert (f"[target.unix.{table}] overrides" in output) is overridden
+    assert output.count("overrides") == overridden
 
 
 def test_add_target_accepts_feature_broadened_platform(tmp_path: Path) -> None:

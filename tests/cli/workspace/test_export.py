@@ -172,6 +172,27 @@ def test_export_declared_source_writes_yaml(
     assert any(dep.startswith("python") for dep in conda_deps)
 
 
+def test_export_declared_source_includes_pypi_dependencies(
+    tmp_path: Path, export_console: Console
+) -> None:
+    manifest = tmp_path / "conda.toml"
+    manifest.write_text(
+        '[workspace]\nname = "test"\nchannels = ["conda-forge"]\n'
+        'platforms = ["linux-64"]\n\n[dependencies]\npython = ">=3.10"\n\n'
+        '[pypi-dependencies]\nrequests = { version = ">=2", extras = ["socks"] }\n',
+        encoding="utf-8",
+    )
+    output = tmp_path / "environment.yaml"
+
+    execute_export(
+        make_args(_DEFAULTS, manifest_file=manifest, output=output),
+        console=export_console,
+    )
+
+    data = yaml_loads(output.read_text(encoding="utf-8"))
+    assert {"pip": ["requests[socks]>=2"]} in data["dependencies"]
+
+
 def test_export_status_escapes_repository_controlled_markup(
     pixi_workspace: Path,
     monkeypatch: pytest.MonkeyPatch,
