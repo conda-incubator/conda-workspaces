@@ -10,8 +10,7 @@ tables in order:
 from __future__ import annotations
 
 from dataclasses import replace
-from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 import tomlkit
 from packaging.dependency_groups import (
@@ -37,6 +36,7 @@ from .toml import (
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
+    from pathlib import Path
     from typing import Any
 
     from conda.models.environment import Environment
@@ -162,48 +162,7 @@ class PyprojectTomlParser(ManifestParser):
         if "conda" in tool:
             del tool["conda"]
         tool["conda"] = exported_conda
-        self.drop_project_requirements(doc)
         return tomlkit.dumps(doc)
-
-    def drop_project_requirements(self, doc: tomlkit.TOMLDocument) -> None:
-        """Drop exported PyPI entries that the project metadata already provides.
-
-        A copy would keep its limits when ``project.dependencies`` change.
-        """
-        config = self.parse_data(doc.unwrap(), Path("pyproject.toml"))
-        default = config.features[Feature.DEFAULT_NAME]
-        common, per_platform = (
-            default.pypi_dependencies,
-            default.target_pypi_dependencies,
-        )
-        default.pypi_dependencies, default.target_pypi_dependencies = {}, {}
-        environment = config.environments["default"]
-        provided = {
-            platform: set(
-                map(
-                    str, config.merged_pypi_dependencies(environment, platform).values()
-                )
-            )
-            for platform in config.platforms
-        }
-        conda = cast("Table", doc["tool"])["conda"]
-        targets = conda.get("target", {})
-        for table, entries, known in (
-            (conda, common, set.intersection(*provided.values())),
-            *(
-                (targets[platform], entries, provided[platform])
-                for platform, entries in per_platform.items()
-            ),
-        ):
-            for name, entry in entries.items():
-                if str(entry) in known:
-                    del table["pypi-dependencies"][name]
-            if "pypi-dependencies" in table and not table["pypi-dependencies"]:
-                del table["pypi-dependencies"]
-        for platform in [name for name, table in targets.items() if not table]:
-            del targets[platform]
-        if "target" in conda and not targets:
-            del conda["target"]
 
     def has_workspace(self, path: Path, *, reject_symlinks: bool = False) -> bool:
         data = self.load_toml(path, reject_symlinks=reject_symlinks)

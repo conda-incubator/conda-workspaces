@@ -142,8 +142,8 @@ The `pyproject-toml` exporter wraps the same content under
 inserts the `[tool.conda]` subtree into the existing document, preserving peer
 `[project]`, `[build-system]`, `[tool.ruff]`, `[tool.pixi]`, and
 other tables. Any existing `[tool.conda]` is replaced by the
-flattened selected environment. PyPI dependencies that `project.dependencies`
-already provides are left out, so there is only one place to change them.
+flattened selected environment. That includes a copy of the limits from
+`project.dependencies`, so export again after you change those.
 `conda.toml` and `pixi.toml` keep the default overwrite semantics of
 every other conda exporter.
 
