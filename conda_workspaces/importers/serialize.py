@@ -12,7 +12,12 @@ from typing import TYPE_CHECKING, cast
 import tomlkit
 
 from ..manifests.toml import CondaTomlParser, WorkspaceDependencyResolver
-from ..models import Feature, redact_channel_name, redact_channel_url
+from ..models import (
+    Feature,
+    PyPIDependency,
+    redact_channel_name,
+    redact_channel_url,
+)
 
 if TYPE_CHECKING:
     from typing import Any
@@ -237,7 +242,9 @@ def _add_feature(
             ),
         )
 
-    if pypi_dependencies := feature.requirements | feature.pypi_dependencies:
+    if pypi_dependencies := PyPIDependency.add_shared(
+        feature.pypi_dependencies, feature.requirements.values()
+    ):
         feat_tbl.add(
             "pypi-dependencies",
             {

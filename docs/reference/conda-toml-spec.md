@@ -540,9 +540,12 @@ The same tables are accepted under `[tool.conda.<name>]` inside a
 An environment's `features` may also name a [PEP 735](https://peps.python.org/pep-0735/)
 group from the top-level `[dependency-groups]` table. Names are compared after
 normalization, and `include-group` entries are expanded. The group's
-requirements join the feature of that name as PyPI dependencies. Limits from
-several groups in one environment are combined. A conda dependency or a
-`pypi-dependencies` entry for the same package takes precedence. Environment markers and requirements on the
+requirements join the feature of that name as PyPI dependencies, and a group named
+`default` joins the default feature. Their version limits add to those of other
+groups, `pypi-dependencies` entries and conda dependencies for the same package. If
+the requirement or the `pypi-dependencies` entry names a path, Git repository or
+URL, the `pypi-dependencies` entry is used. A conda dependency replaces a
+requirement that names such a source. Environment markers and requirements on the
 project itself are errors in a selected group. Other groups are not read.
 
 When both `conda.toml` and `pyproject.toml` exist in the same

@@ -9,6 +9,7 @@ tables in order:
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import tomlkit
@@ -227,19 +228,21 @@ class PyprojectTomlParser(ManifestParser):
     ) -> None:
         """Add the PEP 735 groups that environments select as features.
 
-        Unselected groups are not resolved, so a group that only works with
+        A group named ``default`` joins the default feature, as in pixi. Other
+        unselected groups are not resolved, so a group that only works with
         other tools cannot break the workspace.
         """
         groups = data.get("dependency-groups", {})
         if not isinstance(groups, dict):
             raise WorkspaceParseError(path, "[dependency-groups] must be a table.")
         known = {canonicalize_name(name) for name in groups}
-        selected = {
-            name
-            for environment in config.environments.values()
-            for name in environment.features
-            if canonicalize_name(name) in known
-        }
+        selected = {Feature.DEFAULT_NAME} & known
+        for environment in config.environments.values():
+            for index, name in enumerate(environment.features):
+                if canonicalize_name(name) in known:
+                    feature_name = self.feature_name(config, name, path)
+                    environment.features[index] = feature_name
+                    selected.add(feature_name)
         if not selected:
             return
         project = canonicalize_name(data.get("project", {}).get("name", ""))
@@ -256,6 +259,21 @@ class PyprojectTomlParser(ManifestParser):
         except ExceptionGroup as exc:
             reasons = "; ".join(str(error) for error in exc.exceptions)
             raise WorkspaceParseError(path, redact_url_text(reasons)) from None
+
+    def feature_name(self, config: WorkspaceConfig, name: str, path: Path) -> str:
+        """Return how *config* spells the feature that a group *name* belongs to."""
+        if name in config.features:
+            return name
+        same = [
+            feature
+            for feature in config.features
+            if canonicalize_name(feature) == canonicalize_name(name)
+        ]
+        if len(same) > 1:
+            raise WorkspaceParseError(
+                path, f"'{name}' matches several features: {', '.join(same)}."
+            )
+        return same[0] if same else name
 
     def expand_dependency_group(
         self,
@@ -311,12 +329,7 @@ class PyprojectTomlParser(ManifestParser):
                 f"Requirement '{requirement.name}' uses an environment marker,"
                 " which dependency groups in a workspace do not support.",
             )
-        return PyPIDependency(
-            name=name,
-            spec=str(requirement.specifier),
-            extras=tuple(sorted(requirement.extras)),
-            url=requirement.url,
-        )
+        return replace(PyPIDependency.from_requirement(requirement), name=name)
 
     def has_tasks(self, path: Path, *, reject_symlinks: bool = False) -> bool:
         data = self.load_toml(path, reject_symlinks=reject_symlinks)

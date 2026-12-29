@@ -317,13 +317,21 @@ def dependency_group_manifest(tmp_path):
         ),
         (
             'dev = ["my.py<1", "ruff"]',
-            '[tool.conda.feature.dev.pypi-dependencies]\nmy_py = ">=1"',
-            ["my_py>=1", "ruff"],
+            '[tool.conda.feature.dev.pypi-dependencies]\nmy_py = ">=0.5"',
+            ["my_py<1,>=0.5", "ruff"],
         ),
         (
-            'dev = ["pytest>=8", "torch>=2", "ruff"]',
+            'dev = ["foo[a]>=2", "bar>=1", "baz @ ./baz", "ruff"]',
+            (
+                '[tool.conda.pypi-dependencies]\nfoo = "*"\nbaz = ">=3"\n'
+                'bar = { path = "./bar" }'
+            ),
+            ["bar @ ./bar", "baz>=3", "foo[a]>=2", "ruff"],
+        ),
+        (
+            'dev = ["pytest>=7", "torch @ https://example.com/torch.whl", "ruff"]',
             '[tool.conda.dependencies]\npytest = "7.4.*"\npytorch = "*"',
-            ["ruff"],
+            ["pytest>=7", "ruff"],
         ),
         (
             'dev = ["ruff"]',
@@ -338,8 +346,9 @@ def dependency_group_manifest(tmp_path):
     ids=[
         "simple",
         "include-merges-repeats",
-        "explicit-pypi-table-wins",
-        "conda-dependency-wins",
+        "adds-to-pypi-table",
+        "pypi-table-source-wins",
+        "conda-dependency-replaces-source",
         "conda-keeps-explicit-pypi-table",
         "unselected-group-ignored",
     ],
@@ -372,6 +381,30 @@ def test_selected_dependency_group_error(
 ):
     with pytest.raises(WorkspaceParseError, match=message):
         parser.parse(dependency_group_manifest(groups))
+
+
+def test_dependency_group_joins_feature_with_other_spelling(parser, tmp_path):
+    path = tmp_path / "pyproject.toml"
+    manifest = (
+        '[dependency-groups]\ndev-tools = ["ruff"]\ndefault = ["pytest"]\n'
+        "[tool.conda.workspace]\nchannels = []\nplatforms = ['linux-64']\n"
+        '[tool.conda.feature.dev_tools.dependencies]\nmake = "*"\n'
+        '[tool.conda.environments]\ndev = ["Dev.Tools"]\n'
+    )
+    path.write_text(manifest, encoding="utf-8")
+    config = parser.parse(path)
+    dev = config.environments["dev"]
+
+    assert dev.features == ["dev_tools"]
+    assert list(config.merged_conda_dependencies(dev)) == ["make"]
+    assert list(config.merged_pypi_dependencies(dev)) == ["pytest", "ruff"]
+
+    path.write_text(
+        manifest + '[tool.conda.feature.dev-tools.dependencies]\ncmake = "*"\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(WorkspaceParseError, match="matches several features"):
+        parser.parse(path)
 
 
 def test_dependency_groups_in_one_environment_all_apply(
