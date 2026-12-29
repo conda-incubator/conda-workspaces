@@ -4623,6 +4623,62 @@ def test_url_matches_channel_wheel_origin(
     assert CondaLockLoader.url_matches_channel(package_url, channel_urls) is expected
 
 
+def test_url_matches_grouped_conda_pypi_channel(grouped_channels: None) -> None:
+    assert CondaLockLoader.url_matches_channel(
+        "https://files.pythonhosted.org/packages/pkg-1.0.whl",
+        ("https://conda.anaconda.org/conda-pypi",),
+    )
+
+
+@pytest.mark.parametrize("metadata_only", [False, True], ids=["full", "metadata"])
+def test_conda_lock_loader_keeps_grouped_channel_names(
+    grouped_channels: None,
+    selective_lock_data: dict,
+    fake_records_factory: list[dict[str, object]],
+    tmp_path: Path,
+    metadata_only: bool,
+) -> None:
+    environment = selective_lock_data["environments"]["default"]
+    environment["channels"].append({"url": "https://conda.anaconda.org/bioconda"})
+    environment["packages"]["osx-arm64"].pop()
+    loader = CondaLockLoader(tmp_path / "conda.lock", data=selective_lock_data)
+
+    (env,) = loader.envs_for({"osx-arm64": None}, metadata_only=metadata_only)
+
+    assert env.config.channels == ("conda-forge", "bioconda")
+
+
+def test_satisfiability_accepts_pin_to_grouped_channel(
+    grouped_channels: None,
+    satisfiability_config_factory: Callable[..., WorkspaceConfig],
+    selective_lock_data: dict,
+) -> None:
+    del selective_lock_data["environments"]["test"]
+    del selective_lock_data["environments"]["default"]["packages"]["linux-64"]
+    config = satisfiability_config_factory(
+        platforms=["osx-arm64"],
+        channels=["conda-forge"],
+        deps={"certifi": MatchSpec(name="certifi", channel="conda-forge")},
+    )
+
+    status = check_lockfile_satisfiability(config, selective_lock_data, "osx-arm64")
+
+    assert status.status == LockfileStatus.UP_TO_DATE, status.reason
+
+
+def test_conda_lock_loader_assigns_wheels_to_grouped_conda_pypi(
+    grouped_channels: None,
+    wheel_lockfile: tuple[dict[str, Any], PackageRecord],
+) -> None:
+    data, _ = wheel_lockfile
+
+    (record,) = CondaLockLoader.package_records_for_env_data(
+        data, "default", "linux-64"
+    )
+
+    assert record.channel.base_url == "https://conda.anaconda.org/conda-pypi"
+
+
 @pytest.mark.parametrize(
     ("record", "detail"),
     [
@@ -5756,27 +5812,16 @@ def test_merge_lockfiles_fills_manifest_channels_for_fragment_subset(
 
 
 def test_merge_lockfiles_preserves_manifest_channels_with_canonical_collision(
+    grouped_channels: None,
     tmp_path: Path,
 ) -> None:
     """Merge preserves distinct manifest URLs even if conda canonicalizes them alike."""
     main = "https://repo.anaconda.com/pkgs/main"
-    msys2 = "https://repo.anaconda.com/pkgs/msys2"
-
-    class CanonicalCollisionChannel:
-        canonical_name = "defaults"
-
-        def __init__(self, url: str) -> None:
-            self.url = url
-
-        def __str__(self) -> str:
-            return self.url
+    r = "https://repo.anaconda.com/pkgs/r"
 
     config = WorkspaceConfig(
         name="fragment-channel-collision",
-        channels=[
-            CanonicalCollisionChannel(main),  # type: ignore[list-item]
-            CanonicalCollisionChannel(msys2),  # type: ignore[list-item]
-        ],
+        channels=[CondaChannel(main), CondaChannel(r)],
         platforms=["linux-64"],
         features={"default": Feature(name="default")},
         environments={"default": Environment(name="default")},
@@ -5784,7 +5829,7 @@ def test_merge_lockfiles_preserves_manifest_channels_with_canonical_collision(
         manifest_path=str(tmp_path / "conda.toml"),
     )
     env = config.environments["default"]
-    assert [str(ch) for ch in config.merged_channels(env)] == [main]
+    assert [str(ch) for ch in config.merged_channels(env)] == [main, r]
     ctx = WorkspaceContext(config)
 
     fragment = tmp_path / "conda.lock.linux-64"
@@ -5811,7 +5856,7 @@ packages:
 
     assert merged["environments"]["default"]["channels"] == [
         {"url": main},
-        {"url": msys2},
+        {"url": r},
     ]
     result = check_lockfile_satisfiability(config, merged, "linux-64")
     assert result.status == LockfileStatus.UP_TO_DATE

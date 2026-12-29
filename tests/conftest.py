@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Protocol
 
 import pytest
 from conda.base.context import context as conda_context
+from conda.base.context import reset_context
 
 import conda_workspaces.publication as publication_mod
 from conda_workspaces.archive import WorkspaceArchive
@@ -77,6 +78,24 @@ def isolated_home(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
         environment.delenv("XDG_CONFIG_HOME", raising=False)
         environment.delenv("CONDARC", raising=False)
         yield
+
+
+@pytest.fixture
+def grouped_channels(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
+    """List several channels in default_channels, which conda calls "defaults"."""
+    condarc = tmp_path_factory.mktemp("conda-config") / "condarc"
+    condarc.write_text(
+        "default_channels:\n"
+        "  - https://repo.anaconda.com/pkgs/main\n"
+        "  - https://repo.anaconda.com/pkgs/r\n"
+        "  - conda-forge\n"
+        "  - bioconda\n"
+        "  - conda-pypi\n",
+        encoding="utf-8",
+    )
+    reset_context((condarc,))
+    yield
+    reset_context(())
 
 
 @pytest.fixture
