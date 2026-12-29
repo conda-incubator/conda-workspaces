@@ -182,6 +182,44 @@ installed yet. `conda workspace install` skips them with a warning. If
 `conda-pypi` is not installed, version-only PyPI dependencies are skipped
 with a warning, while local path dependencies raise an installation error.
 
+(dependency-groups)=
+
+### Dependency groups
+
+In a `pyproject.toml`, an environment can use the project's
+[dependency groups](https://packaging.python.org/en/latest/specifications/dependency-groups/)
+by listing them as features:
+
+```toml
+[dependency-groups]
+test = ["pytest>=8", "coverage[toml]"]
+dev = [{ include-group = "test" }, "ruff"]
+
+[tool.conda.workspace]
+channels = ["conda-forge"]
+platforms = ["linux-64", "osx-arm64"]
+
+[tool.conda.dependencies]
+python = ">=3.12"
+
+[tool.conda.environments]
+test = ["test"]
+dev = ["dev"]
+```
+
+Groups that no environment lists are ignored. If a feature with the same name
+exists, the group's requirements are added to it, and an entry in that feature's
+`pypi-dependencies` table replaces the group's requirement for the same package.
+
+A conda dependency also replaces a group requirement for the same package. This
+lets a group shared with other Python tools say `numpy>=1.26` while the
+workspace installs a specific conda build of NumPy. Requirements in
+`[pypi-dependencies]` tables still have to agree with the conda dependencies.
+
+Environment markers and references to the project itself, such as
+`my-project[test]`, are not supported in the groups an environment uses and
+raise an error.
+
 See the [PyPI dependencies tutorial](../tutorials/pypi-dependencies.md)
 for a full walkthrough including editable installs and troubleshooting.
 

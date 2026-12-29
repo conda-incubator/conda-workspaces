@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+### Added
+
+- Read PEP 735 `[dependency-groups]` from `pyproject.toml`. An environment that
+  lists a group name in its `features` gets the group's requirements as PyPI
+  dependencies, including those from `include-group`. A conda dependency on the
+  same package replaces the group's requirement. (#243)
+
 ## 0.14.1 — 2026-12-19
 
 ### Fixed

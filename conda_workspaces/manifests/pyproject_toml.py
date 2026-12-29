@@ -12,13 +12,16 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import tomlkit
+from packaging.dependency_groups import DependencyGroupResolver
+from packaging.specifiers import SpecifierSet
+from packaging.utils import canonicalize_name
 
 from ..exceptions import (
     ManifestExistsError,
     TaskNotFoundError,
     WorkspaceParseError,
 )
-from ..models import WorkspaceConfig
+from ..models import Feature, PyPIDependency, WorkspaceConfig, redact_url_text
 from ..paths import atomic_write_text
 from .base import ManifestParser
 from .normalize import parse_feature_tasks, parse_tasks_and_targets
@@ -210,7 +213,71 @@ class PyprojectTomlParser(ManifestParser):
         )
 
         parse_features_and_envs(source, config, path, self)
+        self.add_dependency_groups(config, data, path)
         return config
+
+    def add_dependency_groups(
+        self,
+        config: WorkspaceConfig,
+        data: dict[str, Any],
+        path: Path,
+    ) -> None:
+        """Add the PEP 735 groups that environments select as features.
+
+        Unselected groups are not resolved, so a group that only works with
+        other tools cannot break the workspace.
+        """
+        groups = data.get("dependency-groups", {})
+        if not isinstance(groups, dict):
+            raise WorkspaceParseError(path, "[dependency-groups] must be a table.")
+        known = {canonicalize_name(name) for name in groups}
+        selected = {
+            name
+            for environment in config.environments.values()
+            for name in environment.features
+            if canonicalize_name(name) in known
+        }
+        if not selected:
+            return
+        try:
+            resolver = DependencyGroupResolver(groups)
+            resolved = {name: resolver.resolve(name) for name in sorted(selected)}
+        except ExceptionGroup as exc:
+            reasons = "; ".join(str(error) for error in exc.exceptions)
+            raise WorkspaceParseError(path, redact_url_text(reasons)) from None
+
+        project = canonicalize_name(data.get("project", {}).get("name", ""))
+        for name, requirements in resolved.items():
+            dependencies: dict[str, PyPIDependency] = {}
+            for requirement in requirements:
+                key = canonicalize_name(requirement.name)
+                if key == project:
+                    raise WorkspaceParseError(
+                        path,
+                        f"Dependency group '{name}' refers to the project itself"
+                        f" ('{requirement.name}'), which workspaces do not support.",
+                    )
+                if requirement.marker is not None:
+                    raise WorkspaceParseError(
+                        path,
+                        f"Dependency group '{name}' uses an environment marker on"
+                        f" '{requirement.name}', which workspaces do not support.",
+                    )
+                seen = dependencies.get(key, PyPIDependency(name=key))
+                dependencies[key] = PyPIDependency(
+                    name=key,
+                    spec=str(requirement.specifier & SpecifierSet(seen.spec)),
+                    extras=tuple(sorted({*requirement.extras, *seen.extras})),
+                    url=requirement.url or seen.url,
+                    from_group=True,
+                )
+            feature = config.features.setdefault(name, Feature(name=name))
+            explicit = {canonicalize_name(key) for key in feature.pypi_dependencies}
+            feature.pypi_dependencies.update(
+                (key, dependency)
+                for key, dependency in dependencies.items()
+                if key not in explicit
+            )
 
     def has_tasks(self, path: Path, *, reject_symlinks: bool = False) -> bool:
         data = self.load_toml(path, reject_symlinks=reject_symlinks)

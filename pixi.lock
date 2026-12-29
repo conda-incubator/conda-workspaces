@@ -18762,7 +18762,7 @@ packages:
   - backports-zstd ; python_full_version < '3.14'
   - conda-spawn>=0.3.0
   - jinja2>=3.0
-  - packaging>=21.0
+  - packaging>=26.1
   - platformdirs>=3.0
   - rich>=13.0
   - ruamel-yaml>=0.18

@@ -204,6 +204,9 @@ If the workspace table omits `name` or `version`, conda-workspaces uses
 the corresponding value from `[project]`. The workspace description is
 also read from `[project]`.
 
+Environments can list names from the top-level `[dependency-groups]` table as
+features. See [dependency groups](features/environments.md#dependency-groups).
+
 ::::{tab-set}
 
 :::{tab-item} tool.conda

@@ -20,6 +20,8 @@ from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, ClassVar
 from urllib.parse import unquote_to_bytes, urlsplit
 
+from packaging.utils import canonicalize_name
+
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
     from typing import Any
@@ -321,6 +323,9 @@ class PyPIDependency:
     installed post-solve via conda-pypi's build system. Git and URL
     dependencies are parsed for pixi manifest compatibility but are not
     installed yet.
+
+    *from_group* marks a requirement read from ``[dependency-groups]``. Other
+    tools share those, so a conda dependency on the same package replaces it.
     """
 
     name: str
@@ -333,6 +338,7 @@ class PyPIDependency:
     tag: str | None = None
     rev: str | None = None
     url: str | None = None
+    from_group: bool = False
 
     def __str__(self) -> str:
         base = self.name
@@ -772,7 +778,11 @@ class WorkspaceConfig:
         environment: Environment,
         platform: str | None = None,
     ) -> dict[str, PyPIDependency]:
-        """Merge PyPI dependencies across features for *environment*."""
+        """Merge PyPI dependencies across features for *environment*.
+
+        Dependency group requirements are left out when a conda dependency
+        already provides the package.
+        """
         merged: dict[str, PyPIDependency] = {}
         platform_keys = self.target_platform_keys(platform)
         for feature in self.resolve_features(environment):
@@ -784,7 +794,25 @@ class WorkspaceConfig:
         for key in platform_keys:
             if key in environment.target_pypi_dependencies:
                 merged.update(environment.target_pypi_dependencies[key])
-        return merged
+        if not any(dependency.from_group for dependency in merged.values()):
+            return merged
+
+        try:
+            from conda_pypi.translate import (  # type: ignore[import-untyped]
+                pypi_to_conda_name as conda_name,
+            )
+        except ImportError:
+            conda_name = canonicalize_name
+        conda_names = {
+            spec.name
+            for spec in self.merged_conda_dependencies(environment, platform).values()
+        }
+        return {
+            key: dependency
+            for key, dependency in merged.items()
+            if not dependency.from_group
+            or conda_name(dependency.name) not in conda_names
+        }
 
     def merged_system_requirements(
         self,
