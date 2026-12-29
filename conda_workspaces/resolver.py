@@ -61,6 +61,7 @@ class ResolvedEnvironment:
     name: str
     conda_dependencies: dict[str, MatchSpec] = field(default_factory=dict)
     pypi_dependencies: dict[str, PyPIDependency] = field(default_factory=dict)
+    merged_pypi_extras: dict[str, PyPIDependency] = field(default_factory=dict)
     channels: list[Channel] = field(default_factory=list)
     platforms: list[str] = field(default_factory=list)
     platform_subdirs: dict[str, str] = field(default_factory=dict)
@@ -105,9 +106,10 @@ class ResolvedEnvironment:
         PyPI dependencies are translated with conda-pypi's name mapping and
         compared exactly with declared conda package names.  Matching PyPI
         requirements contribute their version constraint and extras to the
-        conda ``MatchSpec`` and are then removed.  Direct path/git/url sources
-        cannot be merged and raise ``SolveError``.  Leaves both dependency sets
-        unchanged when ``conda-pypi`` is unavailable.
+        conda ``MatchSpec`` and are then removed.  Requirements that contributed
+        extras are retained in :attr:`merged_pypi_extras` for manifest export.
+        Direct path/git/url sources cannot be merged and raise ``SolveError``.
+        Leaves both dependency sets unchanged when ``conda-pypi`` is unavailable.
         """
         if not self.conda_dependencies or not self.pypi_dependencies:
             return
@@ -124,6 +126,7 @@ class ResolvedEnvironment:
             if spec.name is not None
         }
         remaining: dict[str, PyPIDependency] = {}
+        merged_extras = dict(self.merged_pypi_extras)
         for key, dependency in self.pypi_dependencies.items():
             conda_name = pypi_to_conda_name(dependency.name)
             conda_key = conda_keys_by_name.get(conda_name)
@@ -136,11 +139,14 @@ class ResolvedEnvironment:
                     f"PyPI dependency '{dependency.redacted()}' has a direct source"
                     f" that conflicts with conda dependency '{conda_name}'.",
                 )
+            if dependency.extras:
+                merged_extras[key] = dependency
             self.conda_dependencies[conda_key] = self._merge_pypi_constraint(
                 self.conda_dependencies[conda_key],
                 dependency,
             )
         self.pypi_dependencies = remaining
+        self.merged_pypi_extras = merged_extras
 
     def _conda_version_spec(self, spec: str) -> VersionSpec:
         redacted = redact_url_text(spec)
@@ -200,19 +206,40 @@ class ResolvedEnvironment:
             fields.pop("extras", None)
         return MatchSpec(**fields)
 
+    def pypi_dependencies_for_export(self) -> dict[str, PyPIDependency]:
+        """Return PyPI dependencies to serialize with exported conda specs."""
+        exported = dict(self.pypi_dependencies)
+        exported.update(self.merged_pypi_extras)
+        return exported
+
     def requested_packages_for_export(
         self,
         exact_packages: Iterable[PackageRecord] | None = None,
     ) -> list[MatchSpec]:
-        """Return credential-safe direct conda requirements for an export."""
-        requested_packages = list(self.conda_dependencies.values())
-        for dependency in requested_packages:
+        """Return credential-safe direct conda requirements for an export.
+
+        Conda ``extras`` are stripped because workspace manifests cannot
+        represent them; :meth:`pypi_dependencies_for_export` supplies the
+        contributing PyPI requirements instead.
+        """
+        requested_packages: list[MatchSpec] = []
+        for dependency in self.conda_dependencies.values():
             if has_match_spec_url_credentials(dependency):
                 raise CondaValueError(
                     f"Conda dependency '{dependency.name or 'package'}' cannot be"
                     " exported safely. Configure authentication outside the"
                     " manifest and remove credentials from the package source."
                 )
+            if dependency.get_raw_value("extras") is None:
+                requested_packages.append(dependency)
+                continue
+            fields = {
+                name: raw
+                for name in MatchSpec.FIELD_NAMES
+                if name != "extras"
+                and (raw := dependency.get_raw_value(name)) is not None
+            }
+            requested_packages.append(MatchSpec(**fields))
         if exact_packages is not None:
             records = tuple(exact_packages)
             unsatisfied = [

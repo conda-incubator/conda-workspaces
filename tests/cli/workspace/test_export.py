@@ -25,7 +25,8 @@ from conda_workspaces.exceptions import (
 )
 from conda_workspaces.export import resolve_exporter, run_exporter
 from conda_workspaces.lockfile import CondaLockLoader
-from conda_workspaces.resolver import ResolvedEnvironment
+from conda_workspaces.manifests.toml import CondaTomlParser
+from conda_workspaces.resolver import ResolvedEnvironment, resolve_environment
 
 from ..conftest import make_args
 
@@ -1198,3 +1199,57 @@ requests = ">=3"
     data = tomlkit.loads(output.read_text(encoding="utf-8")).unwrap()
     assert "pypi-dependencies" not in data
     assert set(data["dependencies"]["requests"].split(",")) == {">=2", ">=3"}
+
+
+def test_export_splits_conda_provided_pypi_extras(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    export_console: Console,
+) -> None:
+    conda_pypi = types.ModuleType("conda_pypi")
+    translate = types.ModuleType("conda_pypi.translate")
+    translate.pypi_to_conda_name = lambda name: name.replace("-", "_")
+    monkeypatch.setitem(sys.modules, "conda_pypi", conda_pypi)
+    monkeypatch.setitem(sys.modules, "conda_pypi.translate", translate)
+    (tmp_path / "conda.toml").write_text(
+        """\
+[workspace]
+channels = ["conda-forge"]
+platforms = ["linux-64"]
+
+[dependencies]
+requests = ">=2"
+
+[pypi-dependencies]
+requests = {version = ">=3", extras = ["socks"]}
+""",
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+    output = tmp_path / "exported.toml"
+
+    assert (
+        execute_export(
+            make_args(
+                _DEFAULTS,
+                output=output,
+                format="conda-toml",
+                export_platforms=["linux-64"],
+            ),
+            console=export_console,
+        )
+        == 0
+    )
+
+    data = tomlkit.loads(output.read_text(encoding="utf-8")).unwrap()
+    assert set(data["dependencies"]["requests"].split(",")) == {">=2", ">=3"}
+    assert data["pypi-dependencies"]["requests"] == {
+        "version": ">=3",
+        "extras": ["socks"],
+    }
+    parsed = CondaTomlParser().parse(output)
+    resolved = resolve_environment(parsed, "default", "linux-64")
+    spec = resolved.conda_dependencies["requests"]
+    assert set(str(spec.version).split(",")) == {">=2", ">=3"}
+    assert spec.get_raw_value("extras") == ("socks",)
+    assert resolved.pypi_dependencies == {}

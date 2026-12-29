@@ -60,6 +60,39 @@ def test_requested_packages_for_export_does_not_require_virtual_lock_records() -
     assert [package.name for package in requested] == ["python", "__osx"]
 
 
+def test_export_dependencies_split_merged_pypi_extras() -> None:
+    resolved = ResolvedEnvironment(
+        name="default",
+        conda_dependencies={
+            "numpy": MatchSpec(
+                "numpy >=1,<3",
+                channel="conda-forge",
+                build="py312_0",
+                extras=("extra-one",),
+            )
+        },
+        pypi_dependencies={"requests": PyPIDependency(name="requests", spec=">=2")},
+        merged_pypi_extras={
+            "numpy": PyPIDependency(name="numpy", spec=">=2", extras=("extra-one",))
+        },
+    )
+
+    requested = resolved.requested_packages_for_export()
+    exported_pypi = resolved.pypi_dependencies_for_export()
+
+    spec = requested[0]
+    assert spec.name == "numpy"
+    assert str(spec.version) == ">=1,<3"
+    assert spec.get_raw_value("build") == "py312_0"
+    assert spec.get_raw_value("extras") is None
+    assert resolved.conda_dependencies["numpy"].get_raw_value("extras") == (
+        "extra-one",
+    )
+    assert set(exported_pypi) == {"numpy", "requests"}
+    assert exported_pypi["numpy"].spec == ">=2"
+    assert exported_pypi["numpy"].extras == ("extra-one",)
+
+
 @pytest.mark.parametrize(
     "env_name, expected_deps",
     [
@@ -721,6 +754,8 @@ def test_resolve_environment_filters_conda_pypi_aliases(
     assert str(spec.version) == ">=2"
     assert spec.get_raw_value("extras") == ("cpu",)
     assert set(resolved.pypi_dependencies) == {"requests"}
+    assert set(resolved.merged_pypi_extras) == {"torch"}
+    assert resolved.merged_pypi_extras["torch"].extras == ("cpu",)
 
 
 def test_apply_conda_overrides_merges_versions_and_extras(
@@ -745,6 +780,8 @@ def test_apply_conda_overrides_merges_versions_and_extras(
     resolved.apply_conda_overrides()
 
     assert resolved.pypi_dependencies == {}
+    assert set(resolved.merged_pypi_extras) == {"numpy"}
+    assert resolved.merged_pypi_extras["numpy"].extras == ("extra-one",)
     spec = resolved.conda_dependencies["numpy"]
     assert set(str(spec.version).split(",")) == {">=1", "<3", ">=2"}
     assert spec.get_raw_value("extras") == ("extra-one",)
@@ -765,6 +802,7 @@ def test_apply_conda_overrides_preserves_conda_version_without_pypi_spec(
     resolved.apply_conda_overrides()
 
     assert resolved.pypi_dependencies == {}
+    assert resolved.merged_pypi_extras == {}
     assert str(resolved.conda_dependencies["numpy"].version) == ">=1"
 
 

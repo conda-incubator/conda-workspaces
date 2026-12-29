@@ -135,7 +135,7 @@ def envs_from_manifest(
 
         external_packages: dict[str, list[str]] = {}
         pypi_entries: list[str] = []
-        for dep in resolved.pypi_dependencies.values():
+        for dep in resolved.pypi_dependencies_for_export().values():
             try:
                 dep.to_manifest_toml()
             except ValueError as exc:
