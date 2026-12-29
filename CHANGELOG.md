@@ -34,6 +34,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
   failing with "Invalid extras names".
 - Install PyPI dependencies that accept any version, such as `six = "*"`. They
   were left out of the environment and `conda.lock` without an error.
+- Keep features without any content in `conda workspace import`. An environment
+  that listed one made the imported `conda.toml` fail to load.
 
 ## 0.14.1 — 2026-12-19
 
