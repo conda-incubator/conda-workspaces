@@ -149,6 +149,18 @@ platforms = ["linux-64"]
     assert bool(merged) is installs_tomli
 
 
+@pytest.mark.parametrize("value", ['"not valid"', '"^3.11"', "3"])
+def test_parse_rejects_invalid_requires_python(parser, tmp_path, value):
+    path = tmp_path / "pyproject.toml"
+    path.write_text(
+        f"[project]\nrequires-python = {value}\n"
+        "[tool.conda.workspace]\nchannels = []\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(WorkspaceParseError, match="Invalid specifier"):
+        parser.parse(path)
+
+
 def test_parse_workspace_dependency_inheritance(parser, tmp_path: Path):
     content = """\
 [project]

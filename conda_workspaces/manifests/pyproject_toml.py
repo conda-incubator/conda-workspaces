@@ -10,14 +10,14 @@ tables in order:
 from __future__ import annotations
 
 from dataclasses import replace
-from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 import tomlkit
 from packaging.dependency_groups import (
     DependencyGroupInclude,
     DependencyGroupResolver,
 )
+from packaging.specifiers import SpecifierSet
 from packaging.utils import canonicalize_name
 
 from ..exceptions import (
@@ -43,6 +43,7 @@ from .toml import (
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
+    from pathlib import Path
     from typing import Any
 
     from conda.models.environment import Environment
@@ -168,51 +169,7 @@ class PyprojectTomlParser(ManifestParser):
         if "conda" in tool:
             del tool["conda"]
         tool["conda"] = exported_conda
-        self.drop_project_requirements(doc)
         return tomlkit.dumps(doc)
-
-    def drop_project_requirements(self, doc: tomlkit.TOMLDocument) -> None:
-        """Drop exported entries that the project metadata already provides.
-
-        A copy would keep its limits when ``project.dependencies`` or
-        ``requires-python`` change.
-        """
-        config = self.parse_data(doc.unwrap(), Path("pyproject.toml"))
-        default = config.features[Feature.DEFAULT_NAME]
-        common, per_platform = (
-            default.pypi_dependencies,
-            default.target_pypi_dependencies,
-        )
-        default.pypi_dependencies, default.target_pypi_dependencies = {}, {}
-        environment = config.environments["default"]
-        provided = {
-            platform: set(
-                map(
-                    str, config.merged_pypi_dependencies(environment, platform).values()
-                )
-            )
-            for platform in config.platforms
-        }
-        conda = cast("Table", doc["tool"])["conda"]
-        if default.conda_dependencies.get("python") == self.requires_python(doc):
-            conda.get("dependencies", {}).pop("python", None)
-        targets = conda.get("target", {})
-        for table, entries, known in (
-            (conda, common, set.intersection(*provided.values())),
-            *(
-                (targets[platform], entries, provided[platform])
-                for platform, entries in per_platform.items()
-            ),
-        ):
-            for name, entry in entries.items():
-                if str(entry) in known:
-                    del table["pypi-dependencies"][name]
-            if "pypi-dependencies" in table and not table["pypi-dependencies"]:
-                del table["pypi-dependencies"]
-        for platform in [name for name, table in targets.items() if not table]:
-            del targets[platform]
-        if "target" in conda and not targets:
-            del conda["target"]
 
     def has_workspace(self, path: Path, *, reject_symlinks: bool = False) -> bool:
         data = self.load_toml(path, reject_symlinks=reject_symlinks)
@@ -270,12 +227,6 @@ class PyprojectTomlParser(ManifestParser):
         self.add_python_requirements(config, data, path)
         return config
 
-    def requires_python(self, data: dict[str, Any]) -> MatchSpec | None:
-        """Return ``project.requires-python`` as a conda dependency."""
-        version = data.get("project", {}).get("requires-python")
-        # MatchSpec(version=...) misreads "==3.11.*" and rejects spaces.
-        return MatchSpec(f"python {version}") if version else None
-
     def add_python_requirements(
         self,
         config: WorkspaceConfig,
@@ -304,10 +255,12 @@ class PyprojectTomlParser(ManifestParser):
         groups, extras = tables.values()
         default = Feature.DEFAULT_NAME
         conda_dependencies = config.features[default].conda_dependencies
-        if "python" not in conda_dependencies and (
-            python := self.requires_python(data)
-        ):
-            conda_dependencies["python"] = python
+        version = data.get("project", {}).get("requires-python")
+        if version and "python" not in conda_dependencies:
+            # conda reads some invalid values, such as "3", as a version to match.
+            SpecifierSet(str(version))
+            # MatchSpec(version=...) misreads "==3.11.*" and rejects spaces.
+            conda_dependencies["python"] = MatchSpec(f"python {version}")
         try:
             # Extras have the same shape as groups, so one resolver reads both.
             group_resolver = DependencyGroupResolver(groups)
