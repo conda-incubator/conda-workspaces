@@ -343,6 +343,9 @@ class PyPIDependency:
         # conda only accepts lowercase extras, and Python treats spellings alike.
         extras = {canonicalize_name(extra) for extra in self.extras}
         object.__setattr__(self, "extras", tuple(sorted(extras)))
+        # "*" after a name would turn it into a pattern in a conda MatchSpec.
+        if self.spec == "*":
+            object.__setattr__(self, "spec", "")
 
     @classmethod
     def from_requirement(cls, requirement: Requirement) -> PyPIDependency:
@@ -409,7 +412,7 @@ class PyPIDependency:
         }
         return replace(
             self,
-            spec=",".join(sorted(limits - {"", "*"})),
+            spec=",".join(sorted(limits - {""})),
             extras=(*self.extras, *other.extras),
             path=self.path or other.path,
             url=self.url or other.url,
