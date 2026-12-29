@@ -20,11 +20,16 @@ from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, ClassVar
 from urllib.parse import unquote_to_bytes, urlsplit
 
+from packaging.utils import canonicalize_name
+
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
     from typing import Any
 
+    from packaging.requirements import Requirement
+
 from conda.base.constants import KNOWN_SUBDIRS
+from conda.common.path import url_to_path
 from conda.models.channel import Channel
 from conda.models.match_spec import MatchSpec
 
@@ -334,6 +339,40 @@ class PyPIDependency:
     rev: str | None = None
     url: str | None = None
 
+    def __post_init__(self) -> None:
+        # conda only accepts lowercase extras, and Python treats spellings alike.
+        extras = {canonicalize_name(extra) for extra in self.extras}
+        object.__setattr__(self, "extras", tuple(sorted(extras)))
+        # "*" after a name would turn it into a pattern in a conda MatchSpec.
+        if self.spec == "*":
+            object.__setattr__(self, "spec", "")
+
+    @classmethod
+    def from_requirement(cls, requirement: Requirement) -> PyPIDependency:
+        """Convert a parsed PEP 508 requirement.
+
+        Local directories, written as a path or a ``file://`` URL, become *path*
+        so that they are installed. A URL with a fragment stays a URL because
+        the fragment can select a subdirectory.
+        """
+        url, path = requirement.url, None
+        if url and "://" not in url:
+            url, path = None, url
+        elif url and url.startswith("file://") and "#" not in url:
+            url, path = None, url_to_path(url)
+        return cls(
+            name=requirement.name,
+            spec=str(requirement.specifier),
+            extras=tuple(requirement.extras),
+            path=path,
+            url=url,
+        )
+
+    @property
+    def has_source(self) -> bool:
+        """Return whether the package comes from a path, Git repository or URL."""
+        return bool(self.path or self.git or self.url)
+
     def __str__(self) -> str:
         base = self.name
         if self.extras:
@@ -363,6 +402,41 @@ class PyPIDependency:
             "url": self.url,
         }
         return {key: value for key, value in fields.items() if value} or "*"
+
+    def combined(self, other: PyPIDependency) -> PyPIDependency:
+        """Return this requirement with the limits and extras of *other* added."""
+        limits = {
+            limit.strip()
+            for spec in (self.spec, other.spec)
+            for limit in spec.split(",")
+        }
+        return replace(
+            self,
+            spec=",".join(sorted(limits - {""})),
+            extras=(*self.extras, *other.extras),
+            path=self.path or other.path,
+            url=self.url or other.url,
+        )
+
+    @staticmethod
+    def add_shared(
+        entries: dict[str, PyPIDependency], shared: Iterable[PyPIDependency]
+    ) -> dict[str, PyPIDependency]:
+        """Return manifest *entries* with *shared* requirements added.
+
+        Version limits and extras for one package add up. Sources cannot, so
+        the manifest entry wins if either of the two names a source.
+        """
+        merged = dict(entries)
+        names = {canonicalize_name(name): name for name in entries}
+        for requirement in shared:
+            name = names.get(requirement.name, requirement.name)
+            seen = merged.get(name)
+            if seen is None:
+                merged[name] = requirement
+            elif name not in entries or not (seen.has_source or requirement.has_source):
+                merged[name] = seen.combined(requirement)
+        return merged
 
     def redacted(self) -> PyPIDependency:
         """Return a copy safe to include in diagnostic output."""
@@ -396,6 +470,10 @@ class Feature:
 
     The special feature named ``"default"`` corresponds to the top-level
     workspace dependencies.
+
+    *requirements* come from standard Python metadata such as
+    ``[dependency-groups]``, keyed by normalized package name. Other tools
+    share them, so their limits add to those declared for the workspace.
     """
 
     DEFAULT_NAME: ClassVar[str] = "default"
@@ -403,6 +481,7 @@ class Feature:
     name: str
     conda_dependencies: dict[str, MatchSpec] = field(default_factory=dict)
     pypi_dependencies: dict[str, PyPIDependency] = field(default_factory=dict)
+    requirements: dict[str, PyPIDependency] = field(default_factory=dict)
     channels: list[Channel] = field(default_factory=list)
     platforms: list[str] = field(default_factory=list)
     system_requirements: dict[str, str] = field(default_factory=dict)
@@ -733,6 +812,7 @@ class WorkspaceConfig:
                 1
                 + len(feature.conda_dependencies)
                 + len(feature.pypi_dependencies)
+                + len(feature.requirements)
                 + len(feature.channels)
                 + len(feature.platforms)
                 + len(feature.system_requirements)
@@ -772,7 +852,11 @@ class WorkspaceConfig:
         environment: Environment,
         platform: str | None = None,
     ) -> dict[str, PyPIDependency]:
-        """Merge PyPI dependencies across features for *environment*."""
+        """Merge PyPI dependencies across features for *environment*.
+
+        Feature *requirements* add their limits. One with a source is left out
+        when a conda dependency already provides the package.
+        """
         merged: dict[str, PyPIDependency] = {}
         platform_keys = self.target_platform_keys(platform)
         for feature in self.resolve_features(environment):
@@ -784,7 +868,88 @@ class WorkspaceConfig:
         for key in platform_keys:
             if key in environment.target_pypi_dependencies:
                 merged.update(environment.target_pypi_dependencies[key])
-        return merged
+        requirements = [
+            requirement
+            for feature in self.resolve_features(environment)
+            for requirement in feature.requirements.values()
+        ]
+        if not requirements:
+            return merged
+
+        try:
+            from conda_pypi.translate import (  # type: ignore[import-untyped]
+                pypi_to_conda_name as conda_name,
+            )
+        except ImportError:
+            conda_name = canonicalize_name
+        conda_names = {
+            spec.name
+            for spec in self.merged_conda_dependencies(environment, platform).values()
+        }
+        return PyPIDependency.add_shared(
+            merged,
+            [
+                requirement
+                for requirement in requirements
+                if not requirement.has_source
+                or conda_name(requirement.name) not in conda_names
+            ],
+        )
+
+    def with_requirements_as_dependencies(self) -> WorkspaceConfig:
+        """Return a copy that lists feature *requirements* as PyPI dependencies.
+
+        ``conda.toml`` only has dependency tables, where a later entry replaces
+        an earlier one instead of adding its limits. An environment gets its own
+        entry for each package where that would make a difference.
+        """
+        features = {}
+        for name, feature in self.features.items():
+            alone = Environment(name, features=[] if feature.is_default else [name])
+            sources = {
+                canonicalize_name(dependency.name)
+                for platform in self.platforms
+                for dependency in self.merged_pypi_dependencies(
+                    alone, platform
+                ).values()
+                if dependency.has_source
+            }
+            features[name] = replace(
+                feature,
+                pypi_dependencies=PyPIDependency.add_shared(
+                    feature.pypi_dependencies,
+                    [
+                        requirement
+                        for requirement in feature.requirements.values()
+                        if not requirement.has_source or requirement.name in sources
+                    ],
+                ),
+                requirements={},
+            )
+        config = replace(self, features=features, environments={})
+        for name, environment in self.environments.items():
+            rows = {}
+            for platform in self.platforms:
+                listed = config.merged_pypi_dependencies(environment, platform)
+                wanted = self.merged_pypi_dependencies(environment, platform)
+                rows[platform] = {
+                    dependency.name: dependency
+                    for dependency in wanted.values()
+                    if dependency not in listed.values()
+                }
+            own = dict(environment.pypi_dependencies)
+            targets = dict(environment.target_pypi_dependencies)
+            first = next(iter(rows.values()), {})
+            if not targets and all(row == first for row in rows.values()):
+                own |= first
+            else:
+                for platform, row in rows.items():
+                    if row:
+                        targets[platform] = targets.get(platform, {}) | row
+            config.environments[name] = replace(
+                environment, pypi_dependencies=own, target_pypi_dependencies=targets
+            )
+        return config
 
     def merged_system_requirements(
         self,

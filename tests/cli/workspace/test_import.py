@@ -2412,3 +2412,87 @@ def test_execute_named_import_runs_complete_lifecycle_before_prefix_install(
             "execute-qa",
         ]
     assert ("Imported" in output.getvalue()) is (failure_stage is None)
+
+
+def test_import_pyproject_keeps_selected_dependency_groups(tmp_path: Path) -> None:
+    path = tmp_path / "pyproject.toml"
+    path.write_text(
+        '[dependency-groups]\ndev = ["pytest>=8", "ruff"]\n'
+        "old = [\"tomli; python_version < '3.11'\"]\n"
+        '[tool.conda.workspace]\nchannels = ["conda-forge"]\nplatforms = ["linux-64"]\n'
+        '[tool.conda.feature.dev.pypi-dependencies]\nruff = ">=0.9"\n'
+        '[tool.conda.environments]\ndev = ["dev"]\n',
+        encoding="utf-8",
+    )
+
+    features = find_importer(path).convert(path).unwrap()["feature"]
+
+    assert features == {
+        "dev": {
+            "pypi-dependencies": {
+                "pytest": {"version": ">=8"},
+                "ruff": {"version": ">=0.9"},
+            }
+        }
+    }
+
+
+@pytest.mark.parametrize(
+    "tables",
+    [
+        '[tool.conda.pypi-dependencies]\nfoo = "<9"\n',
+        '[tool.conda.target.win-64.pypi-dependencies]\nfoo = "<9"\n',
+        '[tool.conda.feature.dev.pypi-dependencies]\nfoo = "<9"\n',
+        '[tool.conda.feature.dev.target.win-64.pypi-dependencies]\nfoo = "<9"\n',
+        '[tool.conda.environments.dev.pypi-dependencies]\nfoo = "<9"\n',
+        (
+            '[tool.conda.environments.dev.pypi-dependencies]\nfoo = "<9"\n'
+            "[tool.conda.environments.dev.target.win-64.pypi-dependencies]\n"
+            'foo = "<8"\n'
+        ),
+        '[tool.conda.feature.dev.pypi-dependencies]\nfoo = { path = "./foo" }\n',
+        '[tool.conda.dependencies]\nlinked = "*"\n',
+    ],
+    ids=[
+        "default",
+        "target",
+        "feature",
+        "feature-target",
+        "environment",
+        "environment-target",
+        "source",
+        "conda-replaces-url",
+    ],
+)
+def test_import_pyproject_keeps_limits_of_every_group(
+    tmp_path: Path, tables: str
+) -> None:
+    """Limits from groups add up, but a table entry replaces earlier ones."""
+    source = tmp_path / "pyproject.toml"
+    source.write_text(
+        "[dependency-groups]\nempty = []\n"
+        'default = ["foo>=1", "bar", "linked @ https://example.test/linked.whl"]\n'
+        'dev = ["foo!=2", "baz>=3"]\ntest = ["baz"]\n'
+        '[tool.conda.workspace]\nchannels = ["conda-forge"]\n'
+        'platforms = ["linux-64", "win-64"]\n'
+        "[tool.conda.environments]\n"
+        'both = ["dev", "test", "empty"]\nbare = { features = ["test"], '
+        "no-default-feature = true }\n"
+        f'[tool.conda.environments.dev]\nfeatures = ["dev"]\n{tables}',
+        encoding="utf-8",
+    )
+    imported = tmp_path / "conda.toml"
+    doc = find_importer(source).convert(source)
+    imported.write_text(tomlkit.dumps(doc), encoding="utf-8")
+
+    def resolved(path: Path) -> dict[tuple[str, str], list[str]]:
+        config = find_manifest_parser(path).parse(path)
+        return {
+            (name, platform): sorted(
+                map(str, config.merged_pypi_dependencies(env, platform).values())
+            )
+            for name, env in config.environments.items()
+            for platform in config.platforms
+        }
+
+    assert resolved(imported) == resolved(source)

@@ -1064,8 +1064,9 @@ def block_conda_pypi(monkeypatch: pytest.MonkeyPatch) -> None:
             {"name": "requests", "extras": ("socks",)},
             "requests",
         ),
+        ({"name": "requests", "spec": "*"}, "requests"),
     ],
-    ids=["translates-names", "handles-extras", "extras-without-version"],
+    ids=["translates-names", "handles-extras", "extras-without-version", "any-version"],
 )
 def test_build_pypi_specs(
     fake_pypi_translate: None,

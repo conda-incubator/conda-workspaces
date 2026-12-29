@@ -6,6 +6,7 @@ import time
 from dataclasses import asdict, fields
 
 import pytest
+from packaging.requirements import Requirement
 
 import conda_workspaces.models as models_module
 from conda_workspaces.exceptions import (
@@ -925,3 +926,32 @@ def test_resolve_platform_error_recognizes_excluded_custom_name(
     assert ("Unknown platform" in error.error_message) is (suggestion is not None)
     suggestions = [hint for hint in error.hints if hint.startswith("Did you mean")]
     assert suggestions == ([f"Did you mean '{suggestion}'?"] if suggestion else [])
+
+
+@pytest.mark.parametrize(
+    "requirement, path, url",
+    [
+        ("foo @ ./local", "./local", None),
+        ("foo @ file:///tmp/my%20app", "/tmp/my app", None),
+        (
+            "foo @ file:///tmp/app#subdirectory=b",
+            None,
+            "file:///tmp/app#subdirectory=b",
+        ),
+        ("foo @ https://example.com/foo.whl", None, "https://example.com/foo.whl"),
+        ("foo @ git+file:///tmp/app", None, "git+file:///tmp/app"),
+    ],
+    ids=["relative", "file-url", "file-url-fragment", "https", "git"],
+)
+def test_pypi_dependency_from_requirement_source(requirement, path, url) -> None:
+    dependency = PyPIDependency.from_requirement(Requirement(requirement))
+
+    assert (dependency.path, dependency.url) == (path, url)
+    assert dependency.has_source
+
+
+def test_pypi_dependency_normalizes_extras() -> None:
+    dependency = PyPIDependency(name="foo", extras=("TOML", "Foo_Bar", "toml"))
+
+    assert dependency.extras == ("foo-bar", "toml")
+    assert MatchSpec("foo", extras=dependency.extras)

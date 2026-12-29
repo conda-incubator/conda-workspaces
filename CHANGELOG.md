@@ -6,6 +6,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+### Added
+
+- Read PEP 735 `[dependency-groups]` from `pyproject.toml`. An environment that
+  lists a group name in its `features` gets the group's requirements as PyPI
+  dependencies, including those from `include-group`. A group named `default`
+  joins the default feature. Version limits add to those of conda dependencies
+  and `[pypi-dependencies]` entries for the same package. (#243)
+
+### Fixed
+
+- Accept PyPI extras in any spelling, such as `TOML` or `Foo_Bar`, instead of
+  failing with "Invalid extras names".
+- Install PyPI dependencies that accept any version, such as `six = "*"`. They
+  were left out of the environment and `conda.lock` without an error.
+- Keep features without any content in `conda workspace import`. An environment
+  that listed one made the imported `conda.toml` fail to load.
+
 ## 0.14.1 — 2026-12-19
 
 ### Fixed

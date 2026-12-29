@@ -9,16 +9,22 @@ tables in order:
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import tomlkit
+from packaging.dependency_groups import (
+    DependencyGroupInclude,
+    DependencyGroupResolver,
+)
+from packaging.utils import canonicalize_name
 
 from ..exceptions import (
     ManifestExistsError,
     TaskNotFoundError,
     WorkspaceParseError,
 )
-from ..models import WorkspaceConfig
+from ..models import Feature, PyPIDependency, WorkspaceConfig, redact_url_text
 from ..paths import atomic_write_text
 from .base import ManifestParser
 from .normalize import parse_feature_tasks, parse_tasks_and_targets
@@ -29,11 +35,12 @@ from .toml import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Iterator
     from pathlib import Path
     from typing import Any
 
     from conda.models.environment import Environment
+    from packaging.requirements import Requirement
     from tomlkit.items import Table
 
     from ..models import Task
@@ -210,7 +217,119 @@ class PyprojectTomlParser(ManifestParser):
         )
 
         parse_features_and_envs(source, config, path, self)
+        self.add_dependency_groups(config, data, path)
         return config
+
+    def add_dependency_groups(
+        self,
+        config: WorkspaceConfig,
+        data: dict[str, Any],
+        path: Path,
+    ) -> None:
+        """Add the PEP 735 groups that environments select as features.
+
+        A group named ``default`` joins the default feature, as in pixi. Other
+        unselected groups are not resolved, so a group that only works with
+        other tools cannot break the workspace.
+        """
+        groups = data.get("dependency-groups", {})
+        if not isinstance(groups, dict):
+            raise WorkspaceParseError(path, "[dependency-groups] must be a table.")
+        known = {canonicalize_name(name) for name in groups}
+        selected = {Feature.DEFAULT_NAME} & known
+        for environment in config.environments.values():
+            for index, name in enumerate(environment.features):
+                if canonicalize_name(name) in known:
+                    feature_name = self.feature_name(config, name, path)
+                    environment.features[index] = feature_name
+                    selected.add(feature_name)
+        if not selected:
+            return
+        project = canonicalize_name(data.get("project", {}).get("name", ""))
+        try:
+            resolver = DependencyGroupResolver(groups)
+            for name in sorted(selected):
+                feature = config.features.setdefault(name, Feature(name=name))
+                for requirement in self.expand_dependency_group(resolver, name, path):
+                    dependency = self.shared_requirement(requirement, project, path)
+                    seen = feature.requirements.get(dependency.name)
+                    feature.requirements[dependency.name] = (
+                        seen.combined(dependency) if seen else dependency
+                    )
+        except ExceptionGroup as exc:
+            reasons = "; ".join(str(error) for error in exc.exceptions)
+            raise WorkspaceParseError(path, redact_url_text(reasons)) from None
+
+    def feature_name(self, config: WorkspaceConfig, name: str, path: Path) -> str:
+        """Return how *config* spells the feature that a group *name* belongs to."""
+        if name in config.features:
+            return name
+        same = [
+            feature
+            for feature in config.features
+            if canonicalize_name(feature) == canonicalize_name(name)
+        ]
+        if len(same) > 1:
+            raise WorkspaceParseError(
+                path, f"'{name}' matches several features: {', '.join(same)}."
+            )
+        return same[0] if same else name
+
+    def expand_dependency_group(
+        self,
+        resolver: DependencyGroupResolver,
+        name: str,
+        path: Path,
+        *,
+        parents: tuple[str, ...] = (),
+        expanded: set[str] | None = None,
+    ) -> Iterator[Requirement]:
+        """Yield the requirements of a group and the groups it includes.
+
+        Each group is expanded once. ``DependencyGroupResolver.resolve`` repeats
+        a group for every include, which lets a few nested groups use up memory.
+        """
+        name = canonicalize_name(name)
+        expanded = set() if expanded is None else expanded
+        if name in parents:
+            chain = " -> ".join([*parents, name])
+            raise WorkspaceParseError(path, f"Dependency group cycle: {chain}")
+        if name in expanded:
+            return
+        expanded.add(name)
+        for item in resolver.lookup(name):
+            if isinstance(item, DependencyGroupInclude):
+                yield from self.expand_dependency_group(
+                    resolver,
+                    item.include_group,
+                    path,
+                    parents=(*parents, name),
+                    expanded=expanded,
+                )
+            else:
+                yield item
+
+    def shared_requirement(
+        self,
+        requirement: Requirement,
+        project: str,
+        path: Path,
+    ) -> PyPIDependency:
+        """Convert a requirement from standard Python metadata."""
+        name = canonicalize_name(requirement.name)
+        if name == project:
+            raise WorkspaceParseError(
+                path,
+                f"Requirement '{requirement.name}' refers to the project itself,"
+                " which dependency groups in a workspace do not support.",
+            )
+        if requirement.marker is not None:
+            raise WorkspaceParseError(
+                path,
+                f"Requirement '{requirement.name}' uses an environment marker,"
+                " which dependency groups in a workspace do not support.",
+            )
+        return replace(PyPIDependency.from_requirement(requirement), name=name)
 
     def has_tasks(self, path: Path, *, reject_symlinks: bool = False) -> bool:
         data = self.load_toml(path, reject_symlinks=reject_symlinks)
