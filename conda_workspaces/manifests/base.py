@@ -910,6 +910,16 @@ class ManifestParser(ABC):
         """Parse tasks from an already loaded manifest mapping."""
         return {}
 
+    def project_dependency_origins(
+        self,
+        config: WorkspaceConfig,
+        data: Mapping[str, Any],
+        environment: WorkspaceEnvironment,
+        platform: str,
+    ) -> Mapping[tuple[str, str], ProjectDependencyOrigin]:
+        """Return standard Python metadata that declared each dependency."""
+        return {}
+
     def project_dependency_origin(
         self,
         config: WorkspaceConfig,
@@ -920,7 +930,9 @@ class ManifestParser(ABC):
         platform: str,
     ) -> ProjectDependencyOrigin | None:
         """Return standard Python metadata that declared *name*, if any."""
-        return None
+        return self.project_dependency_origins(config, data, environment, platform).get(
+            (dependency_key, name)
+        )
 
     def add_task(self, path: Path, name: str, task: Task) -> None:
         """Persist a top-level task definition into *path*."""

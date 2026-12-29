@@ -396,6 +396,45 @@ standalone = ">=1"
 
 
 @pytest.mark.parametrize("tool", ["conda", "pixi"], ids=["conda", "pixi"])
+def test_info_json_filtered_workspace_pypi_declaration_uses_project_origin(
+    pyproject_info_details,
+    tool: str,
+) -> None:
+    details = pyproject_info_details(
+        tool,
+        """\
+[project]
+name = "pkg"
+dependencies = ["requests>=2"]
+
+[tool.{tool}.pypi-dependencies]
+requests = { version = ">=1", env-markers = "sys_platform == 'win32'" }
+
+[tool.{tool}.workspace]
+channels = ["conda-forge"]
+platforms = ["linux-64", "win-64"]
+""",
+    )
+
+    resolutions = {
+        resolution["platform"]: resolution
+        for resolution in details["default"]["resolutions"]
+    }
+    linux = resolutions["linux-64"]["pypi_dependencies"]["requests"]
+    assert linux["provenance"] == {
+        "source": "project",
+        "table": "[project] dependencies",
+        "location": {"environment": None, "feature": None, "platform": None},
+    }
+    win = resolutions["win-64"]["pypi_dependencies"]["requests"]
+    assert win["provenance"] == {
+        "source": "workspace",
+        "table": f"[tool.{tool}.pypi-dependencies]",
+        "location": {"environment": None, "feature": None, "platform": None},
+    }
+
+
+@pytest.mark.parametrize("tool", ["conda", "pixi"], ids=["conda", "pixi"])
 def test_info_json_project_dependency_provenance(
     pyproject_info_details,
     tool: str,

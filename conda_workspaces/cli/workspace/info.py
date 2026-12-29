@@ -268,6 +268,14 @@ def _environment_details(
         resolutions = []
         for platform in base.target_platforms(fallback=ctx.platform):
             resolved = resolve_environment(config, env_name, platform)
+            subdir = resolved.platform_subdir(platform)
+            python = resolved.conda_dependencies.get("python")
+            origins = parser.project_dependency_origins(
+                config,
+                data,
+                environment,
+                platform,
+            )
             locations: dict[str, dict[str, DependencyLocation]] = {
                 "dependencies": {},
                 "pypi-dependencies": {},
@@ -277,10 +285,18 @@ def _environment_details(
                     config, environment, platform, dependency_key
                 ):
                     table = location.find_table(source)
-                    if table is not None:
-                        winners.update(
-                            dict.fromkeys(table.get(dependency_key, {}), location)
-                        )
+                    if table is None:
+                        continue
+                    entries = table.get(dependency_key, {})
+                    if dependency_key == "pypi-dependencies":
+                        parsed = location.pypi_dependencies(config)
+                        entries = [
+                            name
+                            for name in entries
+                            if (dependency := parsed.get(name)) is not None
+                            and dependency.for_platform(subdir, python) is not None
+                        ]
+                    winners.update(dict.fromkeys(entries, location))
 
             def detail(
                 dependency_key: str,
@@ -289,16 +305,7 @@ def _environment_details(
             ) -> dict[str, object]:
                 location = locations[dependency_key].get(name)
                 origin = (
-                    parser.project_dependency_origin(
-                        config,
-                        data,
-                        environment,
-                        dependency_key,
-                        name,
-                        platform,
-                    )
-                    if location is None
-                    else None
+                    origins.get((dependency_key, name)) if location is None else None
                 )
                 return _dependency_detail(
                     source,

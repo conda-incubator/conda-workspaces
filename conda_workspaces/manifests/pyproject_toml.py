@@ -476,33 +476,23 @@ class PyprojectTomlParser(ManifestParser):
                     expanded=expanded,
                 )
 
-    def project_dependency_origin(
+    def project_dependency_origins(
         self,
         config: WorkspaceConfig,
         data: Mapping[str, Any],
         environment: WorkspaceEnvironment,
-        dependency_key: str,
-        name: str,
         platform: str,
-    ) -> ProjectDependencyOrigin | None:
-        """Return the standard Python table that declared a resolved dependency."""
+    ) -> Mapping[tuple[str, str], ProjectDependencyOrigin]:
+        """Return the standard Python table that declared each dependency."""
         project = data.get("project", {})
-        if dependency_key == "dependencies":
-            if (
-                name == "python"
-                and project.get("requires-python")
-                and any(
-                    feature.is_default
-                    for feature in config.resolve_features(environment)
-                )
-            ):
-                return ProjectDependencyOrigin(
-                    table="[project] requires-python",
-                    feature=None,
-                )
-            return None
-        if dependency_key != "pypi-dependencies":
-            return None
+        origins: dict[tuple[str, str], ProjectDependencyOrigin] = {}
+        if project.get("requires-python") and any(
+            feature.is_default for feature in config.resolve_features(environment)
+        ):
+            origins[("dependencies", "python")] = ProjectDependencyOrigin(
+                table="[project] requires-python",
+                feature=None,
+            )
 
         path = Path(config.manifest_path)
         groups, extras = self.python_requirement_tables(data, path)
@@ -529,8 +519,6 @@ class PyprojectTomlParser(ManifestParser):
         python = conda_dependencies.get("python")
         subdir = config.platform_subdir(platform)
         project_name = canonicalize_name(project.get("name", ""))
-        resolved_name, _, resolved_marker = name.partition("; ")
-        origin = None
         for feature_name, source, lookup_name in sources:
             for requirement, table in self.expand_requirements(
                 source,
@@ -553,15 +541,25 @@ class PyprojectTomlParser(ManifestParser):
 
                     if pypi_to_conda_name(applied.name) in conda_names:
                         continue
-                if canonicalize_name(resolved_name) != canonicalize_name(
-                    applied.name
-                ) or resolved_marker != str(applied.marker or ""):
-                    continue
-                origin = ProjectDependencyOrigin(
+                origins[("pypi-dependencies", applied.key)] = ProjectDependencyOrigin(
                     table=table,
                     feature=None if feature_name == default else feature_name,
                 )
-        return origin
+        return origins
+
+    def project_dependency_origin(
+        self,
+        config: WorkspaceConfig,
+        data: Mapping[str, Any],
+        environment: WorkspaceEnvironment,
+        dependency_key: str,
+        name: str,
+        platform: str,
+    ) -> ProjectDependencyOrigin | None:
+        """Return the standard Python table that declared a resolved dependency."""
+        return self.project_dependency_origins(config, data, environment, platform).get(
+            (dependency_key, name)
+        )
 
     def has_tasks(self, path: Path, *, reject_symlinks: bool = False) -> bool:
         data = self.load_toml(path, reject_symlinks=reject_symlinks)
