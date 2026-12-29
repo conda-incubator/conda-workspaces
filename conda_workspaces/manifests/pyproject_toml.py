@@ -10,7 +10,8 @@ tables in order:
 from __future__ import annotations
 
 from dataclasses import replace
-from typing import TYPE_CHECKING
+from pathlib import Path
+from typing import TYPE_CHECKING, cast
 
 import tomlkit
 from packaging.dependency_groups import (
@@ -36,7 +37,6 @@ from .toml import (
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
-    from pathlib import Path
     from typing import Any
 
     from conda.models.environment import Environment
@@ -162,7 +162,51 @@ class PyprojectTomlParser(ManifestParser):
         if "conda" in tool:
             del tool["conda"]
         tool["conda"] = exported_conda
+        self.drop_project_requirements(doc)
         return tomlkit.dumps(doc)
+
+    def drop_project_requirements(self, doc: tomlkit.TOMLDocument) -> None:
+        """Drop exported PyPI entries that the project metadata already provides.
+
+        A copy would keep its limits when ``project.dependencies`` change.
+        """
+        config = self.parse_data(doc.unwrap(), Path("pyproject.toml"))
+        default = config.features[Feature.DEFAULT_NAME]
+        environment = config.environments["default"]
+
+        def resolved() -> list[list[str]]:
+            return [
+                sorted(
+                    map(
+                        str,
+                        config.merged_pypi_dependencies(environment, platform).values(),
+                    )
+                )
+                for platform in config.platforms
+            ]
+
+        expected = resolved()
+        conda = cast("Table", doc["tool"])["conda"]
+        targets = conda.get("target", {})
+        for table, entries in (
+            (conda, default.pypi_dependencies),
+            *(
+                (targets[platform], entries)
+                for platform, entries in default.target_pypi_dependencies.items()
+            ),
+        ):
+            for name, entry in list(entries.items()):
+                del entries[name]
+                if resolved() == expected:
+                    del table["pypi-dependencies"][name]
+                else:
+                    entries[name] = entry
+            if "pypi-dependencies" in table and not table["pypi-dependencies"]:
+                del table["pypi-dependencies"]
+        for platform in [name for name, table in targets.items() if not table]:
+            del targets[platform]
+        if "target" in conda and not targets:
+            del conda["target"]
 
     def has_workspace(self, path: Path, *, reject_symlinks: bool = False) -> bool:
         data = self.load_toml(path, reject_symlinks=reject_symlinks)
@@ -228,10 +272,11 @@ class PyprojectTomlParser(ManifestParser):
     ) -> None:
         """Add requirements from the standard Python tables to features.
 
-        ``project.dependencies`` join the default feature. Extras and PEP 735
-        groups become features of the same name when an environment lists them,
-        and a group wins over an extra, as in pixi. Others are not read, so one
-        that only works with other tools cannot break the workspace.
+        ``project.dependencies`` and a group or extra named ``default`` join the
+        default feature. Other extras and PEP 735 groups become features of the
+        same name when an environment lists them, and a group wins over an extra,
+        as in pixi. The rest are not read, so one that only works with other
+        tools cannot break the workspace.
         """
         project = data.get("project", {})
         tables = {
@@ -247,20 +292,26 @@ class PyprojectTomlParser(ManifestParser):
             # Extras have the same shape as groups, so one resolver reads both.
             group_resolver = DependencyGroupResolver(groups)
             extra_resolver = DependencyGroupResolver(extras)
-            sources = {
-                default: DependencyGroupResolver(
-                    {default: project.get("dependencies", [])}
-                )
+            readers = {
+                name: resolver
+                for resolver in (extra_resolver, group_resolver)
+                for name in resolver.dependency_groups
             }
-            for name in sorted(
-                {name for env in config.environments.values() for name in env.features}
-                - {default}
+            selected = {default} & readers.keys()
+            for environment in config.environments.values():
+                for index, name in enumerate(environment.features):
+                    if canonicalize_name(name) in readers:
+                        feature_name = self.feature_name(config, name, path)
+                        environment.features[index] = feature_name
+                        selected.add(feature_name)
+            dependencies = {default: project.get("dependencies", [])}
+            for name, resolver in (
+                (default, DependencyGroupResolver(dependencies)),
+                *(
+                    (name, readers[canonicalize_name(name)])
+                    for name in sorted(selected)
+                ),
             ):
-                for resolver in (group_resolver, extra_resolver):
-                    if canonicalize_name(name) in resolver.dependency_groups:
-                        sources[name] = resolver
-                        break
-            for name, resolver in sources.items():
                 feature = config.features.setdefault(name, Feature(name=name))
                 for requirement in self.expand_requirements(
                     resolver,
@@ -280,6 +331,21 @@ class PyprojectTomlParser(ManifestParser):
         except ExceptionGroup as exc:
             reasons = "; ".join(str(error) for error in exc.exceptions)
             raise WorkspaceParseError(path, redact_url_text(reasons)) from None
+
+    def feature_name(self, config: WorkspaceConfig, name: str, path: Path) -> str:
+        """Return how *config* spells the feature that a group *name* belongs to."""
+        if name in config.features:
+            return name
+        same = [
+            feature
+            for feature in config.features
+            if canonicalize_name(feature) == canonicalize_name(name)
+        ]
+        if len(same) > 1:
+            raise WorkspaceParseError(
+                path, f"'{name}' matches several features: {', '.join(same)}."
+            )
+        return same[0] if same else name
 
     def expand_requirements(
         self,
@@ -314,14 +380,14 @@ class PyprojectTomlParser(ManifestParser):
             elif canonicalize_name(item.name) != project:
                 yield item
                 continue
-            elif item.marker is None:
-                references = [(extras, extra) for extra in sorted(item.extras)]
-            else:
+            elif item.specifier or item.url or item.marker:
                 raise WorkspaceParseError(
                     path,
-                    f"'{item}' refers to the project itself and cannot have an"
-                    " environment marker.",
+                    f"'{item}' refers to the project itself and can only name"
+                    " extras, without a version, URL or environment marker.",
                 )
+            else:
+                references = [(extras, extra) for extra in sorted(item.extras)]
             for source, reference in references:
                 yield from self.expand_requirements(
                     source,

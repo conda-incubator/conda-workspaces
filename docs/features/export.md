@@ -142,13 +142,14 @@ The `pyproject-toml` exporter wraps the same content under
 inserts the `[tool.conda]` subtree into the existing document, preserving peer
 `[project]`, `[build-system]`, `[tool.ruff]`, `[tool.pixi]`, and
 other tables. Any existing `[tool.conda]` is replaced by the
-flattened selected environment.
+flattened selected environment. PyPI dependencies that `project.dependencies`
+already provides are left out, so there is only one place to change them.
 `conda.toml` and `pixi.toml` keep the default overwrite semantics of
 every other conda exporter.
 
 Manifest exporters preserve representable conda source fields and named,
 credential-free PyPI direct URLs. They fail before writing when a PyPI
-marker, path source, VCS source, or malformed requirement cannot cross
+path source, VCS source, or malformed requirement cannot cross
 conda's environment exporter interface without losing meaning. Keep
 those declarations in the source manifest, or replace them with a
 supported named direct URL or a target-specific dependency table.

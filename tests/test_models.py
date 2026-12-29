@@ -6,6 +6,7 @@ import time
 from dataclasses import asdict, fields
 
 import pytest
+from packaging.requirements import Requirement
 
 import conda_workspaces.models as models_module
 from conda_workspaces.exceptions import (
@@ -975,3 +976,32 @@ def test_pypi_dependency_for_platform(marker, subdir, python, expected) -> None:
         assert applied is not None
         assert (applied.when or "") == expected
         assert (applied.marker or "") == (marker if expected else "")
+
+
+@pytest.mark.parametrize(
+    "requirement, path, url",
+    [
+        ("foo @ ./local", "./local", None),
+        ("foo @ file:///tmp/my%20app", "/tmp/my app", None),
+        (
+            "foo @ file:///tmp/app#subdirectory=b",
+            None,
+            "file:///tmp/app#subdirectory=b",
+        ),
+        ("foo @ https://example.com/foo.whl", None, "https://example.com/foo.whl"),
+        ("foo @ git+file:///tmp/app", None, "git+file:///tmp/app"),
+    ],
+    ids=["relative", "file-url", "file-url-fragment", "https", "git"],
+)
+def test_pypi_dependency_from_requirement_source(requirement, path, url) -> None:
+    dependency = PyPIDependency.from_requirement(Requirement(requirement))
+
+    assert (dependency.path, dependency.url) == (path, url)
+    assert dependency.has_source
+
+
+def test_pypi_dependency_normalizes_extras() -> None:
+    dependency = PyPIDependency(name="foo", extras=("TOML", "Foo_Bar", "toml"))
+
+    assert dependency.extras == ("foo-bar", "toml")
+    assert MatchSpec("foo", extras=dependency.extras)

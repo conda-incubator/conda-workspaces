@@ -215,20 +215,25 @@ test = ["test"]
 dev = ["dev"]
 ```
 
-Extras and groups that no environment lists are ignored. If a feature with the
-same name exists, the requirements are added to it. If an extra and a group share
-a name, the group is used. When several of them need the same package, all their
-version limits apply.
+An extra or group named `default` is also part of the default feature. Others that
+no environment lists are ignored. If a feature with the same name exists, the
+requirements are added to it. If an extra and a group share a name, the group is
+used.
 
-A conda dependency or an entry in a `[pypi-dependencies]` table replaces these
-requirements for the same package. This lets metadata shared with other Python
-tools say `numpy>=1.26` while the workspace installs a specific conda build of
-NumPy. Entries in `[pypi-dependencies]` still have to agree with the conda
-dependencies.
+When these requirements, a `[pypi-dependencies]` table or the conda dependencies
+need the same package, all their version limits apply. Metadata shared with other
+Python tools can say `numpy>=1.26` while the workspace asks for a specific conda
+build of NumPy, which then has to be 1.26 or newer.
+
+A local path, Git repository or URL can't be combined with other entries. If a
+requirement and a `[pypi-dependencies]` table list the same package and one of
+them names such a source, the table entry is used. A conda dependency also
+replaces a requirement that names a source.
 
 A reference to the project's own extras, such as `my-project[plot]`, adds their
 requirements but doesn't install the project. For that, add the project as a
-[path dependency](#pypi-dependencies).
+[path dependency](#pypi-dependencies). The reference can't have a version, URL or
+environment marker.
 
 ### Environment markers
 
@@ -241,7 +246,8 @@ condition and always installs the package, so conda-workspaces prints a warning.
 conda can't solve for one package under two conditions, such as
 `numpy<2; python_version < '3.12'` next to `numpy>=2; python_version >= '3.12'`.
 Narrow the `python` dependency so that only one of them applies, or add a conda
-dependency on the package.
+dependency on the package, which replaces requirements that depend on the Python
+version.
 
 See the [PyPI dependencies tutorial](../tutorials/pypi-dependencies.md)
 for a full walkthrough including editable installs and troubleshooting.
