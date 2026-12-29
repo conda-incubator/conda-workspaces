@@ -279,6 +279,37 @@ def test_redact_channel_name_and_url(
 
 
 @pytest.mark.parametrize(
+    ("value", "expected_name", "expected_url"),
+    [
+        ("conda-forge", "conda-forge", "https://conda.anaconda.org/conda-forge"),
+        (
+            "https://conda.anaconda.org/conda-forge",
+            "conda-forge",
+            "https://conda.anaconda.org/conda-forge",
+        ),
+        ("pkgs/main", "pkgs/main", "https://repo.anaconda.com/pkgs/main"),
+        (
+            "https://packages.example.test/t/SENSITIVE-VALUE/conda-forge",
+            "https://packages.example.test/conda-forge",
+            "https://packages.example.test/conda-forge",
+        ),
+        ("defaults", "defaults", "defaults"),
+    ],
+    ids=["named", "url", "custom-channel", "same-name-elsewhere", "group"],
+)
+def test_channel_names_ignore_groups(
+    grouped_channels: None,
+    value: str,
+    expected_name: str,
+    expected_url: str,
+) -> None:
+    channel = Channel(value)
+
+    assert redact_channel_name(channel) == expected_name
+    assert redact_channel_url(channel) == expected_url
+
+
+@pytest.mark.parametrize(
     ("value", "expected"),
     [
         ("https://packages.example.test/channel", False),
@@ -628,6 +659,24 @@ def test_config_merged_channels_deduplication():
     channels = config.merged_channels(env)
     canonical = [ch.canonical_name for ch in channels]
     assert canonical.count("conda-forge") == 1
+
+
+@pytest.mark.parametrize(
+    "names",
+    [("pkgs/main", "pkgs/r"), ("conda-forge", "bioconda")],
+    ids=["conda-defaults", "condarc"],
+)
+def test_config_merged_channels_keeps_grouped_channels(grouped_channels, names):
+    first, second = map(Channel, names)
+    config = WorkspaceConfig(
+        channels=[first],
+        features={"default": Feature(name="default", channels=[second, first])},
+        environments={"default": Environment(name="default")},
+    )
+
+    merged = config.merged_channels(config.environments["default"])
+
+    assert merged == [first, second]
 
 
 def test_config_post_init_invalid_platform():

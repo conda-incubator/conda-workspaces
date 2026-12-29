@@ -286,6 +286,22 @@ def normalize_url_scheme(url: str) -> str:
     return match.group(1).lower() + url[match.end(1) :]
 
 
+def ungrouped_channel_name(channel: Channel) -> str:
+    """Return the name of *channel* itself, or its URL if it has no short name.
+
+    conda's ``canonical_name`` returns the group a channel belongs to. That is
+    ``defaults`` for ``pkgs/main``, ``pkgs/r``, and anything else listed in
+    ``default_channels``, so it can't tell those channels apart.
+    """
+    name = channel.canonical_name
+    # Only groups and the unknown channel have no base_url.
+    if channel.base_url is None or Channel(name).base_url is not None:
+        return name
+    if Channel(channel.name).base_url == channel.base_url:
+        return channel.name
+    return channel.base_url
+
+
 def redact_channel_name(channel: str | Channel) -> str:
     """Return a credential-free channel name for display or export.
 
@@ -294,7 +310,9 @@ def redact_channel_name(channel: str | Channel) -> str:
     when redaction changes the resolved URL, while preserving ordinary names
     such as ``conda-forge``.
     """
-    original = channel.canonical_name if isinstance(channel, Channel) else channel
+    original = (
+        ungrouped_channel_name(channel) if isinstance(channel, Channel) else channel
+    )
     if original.startswith("//"):
         original = normalize_url_scheme(original)
     redacted = redact_url(original)
@@ -324,7 +342,7 @@ def redact_channel_url(channel: Channel) -> str:
     if not isinstance(channel, Channel):
         return redact_channel_name(str(channel))
     canonical = redact_channel_name(channel)
-    if canonical != channel.canonical_name:
+    if canonical != ungrouped_channel_name(channel):
         return canonical
     value = (
         canonical if re.match(r"(?i)^[a-z][a-z0-9+.-]*://", canonical) else str(channel)
@@ -1172,13 +1190,13 @@ class WorkspaceConfig:
         seen: set[str] = set()
         result: list[Channel] = []
         for ch in self.channels:
-            if ch.canonical_name not in seen:
-                seen.add(ch.canonical_name)
+            if (name := ungrouped_channel_name(ch)) not in seen:
+                seen.add(name)
                 result.append(ch)
         for feature in self.resolve_features(environment):
             for ch in feature.channels:
-                if ch.canonical_name not in seen:
-                    seen.add(ch.canonical_name)
+                if (name := ungrouped_channel_name(ch)) not in seen:
+                    seen.add(name)
                     result.append(ch)
         return result
 

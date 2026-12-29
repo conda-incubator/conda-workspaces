@@ -97,6 +97,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
   imported a manifest earlier, import it again or copy those tasks over.
 - Leave dependencies out of `conda task run --dry-run --skip-deps`. They were
   listed as "Would run", although `--skip-deps` skips them.
+- Use every channel a workspace lists. Channels that conda groups under one name
+  were treated as duplicates, and only the first was used. This affected
+  `pkgs/main` with `pkgs/r`, and any channels listed together in the
+  `default_channels` setting. Run `conda workspace lock` again if your workspace
+  lists such channels.
+- Show and export these channels under their own names instead of `defaults`.
+- Accept a lockfile when a dependency is pinned to one of these channels. It was
+  reported as out of date right after locking.
 
 ## 0.14.1 — 2026-12-19
 

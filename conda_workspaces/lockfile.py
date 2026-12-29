@@ -81,6 +81,7 @@ from .models import (
     redact_channel_name,
     redact_channel_url,
     redact_url,
+    ungrouped_channel_name,
 )
 from .parsing import (
     BoundedYamlLoader,
@@ -1172,7 +1173,6 @@ class CondaLockLoader(EnvironmentSpecBase):
             )
 
             if metadata_only:
-                from conda.models.channel import Channel
                 from conda.models.environment import Environment, EnvironmentConfig
                 from conda_lockfiles.rattler_lock.v6 import RattlerLockV6Environment
 
@@ -1190,7 +1190,7 @@ class CondaLockLoader(EnvironmentSpecBase):
                     platform=conversion_platform,
                     config=EnvironmentConfig(
                         channels=tuple(
-                            Channel(channel.url).canonical_name
+                            ungrouped_channel_name(Channel(channel.url))
                             for channel in lock_environment.channels
                         )
                     ),
@@ -1224,6 +1224,11 @@ class CondaLockLoader(EnvironmentSpecBase):
                     lockfile_model,
                     name="default",
                     platform=conversion_platform,
+                )
+                # conda-lockfiles returns the names of channel groups.
+                env.config.channels = tuple(
+                    ungrouped_channel_name(Channel(channel.url))
+                    for channel in lockfile_model.environments["default"].channels
                 )
             env.name = name
             if conversion_platform != platform:
@@ -1600,7 +1605,7 @@ class CondaLockLoader(EnvironmentSpecBase):
             (
                 channel
                 for entry in env_data.get("channels", [])
-                if (channel := Channel(entry["url"])).canonical_name
+                if ungrouped_channel_name(channel := Channel(entry["url"]))
                 == CONDA_PYPI_CHANNEL_NAME
             ),
             None,
@@ -1706,7 +1711,7 @@ class CondaLockLoader(EnvironmentSpecBase):
                 "subdir": dist.subdir,
                 "fn": dist.to_filename(),
             }
-            channel = dist.channel
+            channel = Channel(package_url)
             build_number = metadata.get("build_number", dist.build_number)
         for key, value in identity.items():
             if metadata.get(key) is not None and metadata[key] != value:
@@ -2038,7 +2043,7 @@ class CondaLockLoader(EnvironmentSpecBase):
         """
         channel_urls = tuple(channel_urls)
         if any(
-            Channel(channel_url).canonical_name == CONDA_PYPI_CHANNEL_NAME
+            ungrouped_channel_name(Channel(channel_url)) == CONDA_PYPI_CHANNEL_NAME
             for channel_url in channel_urls
         ):
             channel_urls += (PYTHONHOSTED_URL_PREFIX,)
