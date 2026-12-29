@@ -606,6 +606,16 @@ def test_pyproject_merge_export_compares_with_project(
     assert conda == expected
 
 
+def test_export_adds_up_repeated_pypi_limits(
+    parsers: dict[str, ManifestParser],
+) -> None:
+    env = make_env("linux-64", pypi_specs=("PyYAML>=6", "pyyaml<7"))
+
+    data = tomlkit.loads(parsers["conda-toml"].export([env])).unwrap()
+
+    assert data["pypi-dependencies"] == {"PyYAML": {"version": "<7,>=6"}}
+
+
 def test_export_keeps_pypi_markers(
     parsers: dict[str, ManifestParser], tmp_path: Path
 ) -> None:

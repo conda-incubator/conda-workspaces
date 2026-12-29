@@ -69,6 +69,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
   failing with "Invalid extras names".
 - Install PyPI dependencies that accept any version, such as `six = "*"`. They
   were left out of the environment and `conda.lock` without an error.
+- Keep all version limits when an imported or exported `pip` list names a package
+  more than once. Only the last limit was kept. (#262)
 - Keep features without any content in `conda workspace import`. An environment
   that listed one made the imported `conda.toml` fail to load.
 - Resolve arguments for tasks run through `depends-on` the same way as for the

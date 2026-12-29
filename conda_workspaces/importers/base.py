@@ -135,7 +135,7 @@ class ManifestImporter(ABC):
         """Extract PyPI dependencies from ``pip:`` entries in a package list."""
         if not isinstance(packages, list):
             raise ValueError("Manifest dependencies must be a list.")
-        pypi: dict[str, PyPIDependency] = {}
+        pypi: list[PyPIDependency] = []
         for pkg in packages:
             if isinstance(pkg, str):
                 continue
@@ -164,9 +164,8 @@ class ManifestImporter(ABC):
                     raise ValueError(
                         "Cannot import direct PyPI package sources safely."
                     )
-                dependency = PyPIDependency.from_requirement(req)
-                pypi[dependency.key] = dependency
-        return PyPIDependency.to_table(pypi.values())
+                pypi.append(PyPIDependency.from_requirement(req))
+        return PyPIDependency.to_table(PyPIDependency.add_shared({}, pypi).values())
 
     @staticmethod
     def redact_channels(channels: object) -> list[str]:
