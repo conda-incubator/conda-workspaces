@@ -64,7 +64,7 @@ jobs:
         run: pixi run -e test-py3${{ matrix.python-minor }} test-cov
       - name: Upload coverage to Codecov
         if: matrix.os == 'ubuntu-latest' && matrix.python-minor == '13'
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           files: coverage.xml
           fail_ci_if_error: ${{ github.event_name != 'pull_request' }}
