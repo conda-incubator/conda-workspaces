@@ -217,6 +217,56 @@ OCI archive
 exports require a supporting driver such as `docker-container`. See Docker's
 [OCI exporter documentation](https://docs.docker.com/build/exporters/oci-docker/).
 
+## Run with Apptainer
+
+Many clusters provide Apptainer instead of Docker. Convert a published image to
+a SIF file there, then run it:
+
+```bash
+apptainer build myapp.sif docker://registry.example.org/myapp:latest
+apptainer run --compat --cwd /workspaces/myapp myapp.sif
+```
+
+Without a registry, write the image with `-o myapp.oci.tar`, copy the archive to
+the cluster, and convert it there:
+
+```bash
+apptainer build myapp.sif oci-archive:myapp.oci.tar
+```
+
+Use both options each time you run the file:
+
+- `--cwd` starts the command in the workspace directory. Conversion drops the
+  image's working directory, so `python -m myapp` may not find your files
+  without it.
+- `--compat` passes arguments on unchanged. Without it, Apptainer replaces
+  `$HOME` and runs `$(command)` inside arguments. The option also keeps the
+  environment variables of the host out of the container and discards files
+  written inside the image when the command ends.
+
+To run another command, add it after the file name. `apptainer exec` skips
+activation, so put `workspace-entrypoint` before the command there:
+
+```bash
+apptainer exec --compat --cwd /workspaces/myapp myapp.sif \
+  workspace-entrypoint python -m myapp
+```
+
+Mount data below the workspace directory, and use `--env` to change a variable
+that you set with `--env-var`:
+
+```bash
+apptainer run --compat --cwd /workspaces/myapp \
+  --bind /path/to/data:/workspaces/myapp/data --env APP_MODE=debug myapp.sif
+```
+
+To share the exact SIF file, push it to a registry that accepts OCI artifacts:
+
+```bash
+apptainer push myapp.sif oras://registry.example.org/myapp:sif
+apptainer pull myapp.sif oras://registry.example.org/myapp:sif
+```
+
 ## Inspect the inputs
 
 ```bash
