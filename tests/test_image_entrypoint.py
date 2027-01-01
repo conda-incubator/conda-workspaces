@@ -96,6 +96,78 @@ def test_activation_exec_preserves_argv_env_and_hooks(
     assert "/opt/conda" not in environment["PATH"]
 
 
+@pytest.mark.skipif(
+    os.name != "posix" or shutil.which("bash") is None, reason="requires POSIX bash"
+)
+@pytest.mark.parametrize(
+    "value", ["runtime", "", "$HOME 'a' \"b\"\n"], ids=["plain", "empty", "special"]
+)
+@pytest.mark.parametrize(
+    ("name", "expected_hook_value"),
+    [("VALUE", "{} from hook"), ("HOOK_VALUE", "{}")],
+    ids=["activation-variable", "hook-variable"],
+)
+def test_activation_keeps_values_of_image_defaults(
+    tmp_path: Path,
+    image_activation: dict[str, Any],
+    name: str,
+    expected_hook_value: str,
+    value: str,
+) -> None:
+    entrypoint = tmp_path / "entrypoint.sh"
+    entrypoint.write_text(activation_script(image_activation, [name]), encoding="utf-8")
+
+    result = subprocess.run(
+        [
+            shutil.which("bash"),
+            str(entrypoint),
+            sys.executable,
+            "-c",
+            "import json, os; print(json.dumps(dict(os.environ)))",
+        ],
+        env={"PATH": "/usr/bin:/bin", name: value},
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+    environment = json.loads(result.stdout)
+    assert environment[name] == value
+    assert environment["HOOK_VALUE"] == expected_hook_value.format(value)
+
+
+@pytest.mark.skipif(
+    os.name != "posix" or shutil.which("bash") is None, reason="requires POSIX bash"
+)
+@pytest.mark.parametrize("name", ["VALUE", "HOOK_VALUE"])
+def test_activation_ignores_image_defaults_that_are_not_set(
+    tmp_path: Path, image_activation: dict[str, Any], name: str
+) -> None:
+    """Copying the workspace to another image leaves its defaults behind."""
+    entrypoint = tmp_path / "entrypoint.sh"
+    environments = []
+    for image_defaults in ([], [name]):
+        entrypoint.write_text(
+            activation_script(image_activation, image_defaults), encoding="utf-8"
+        )
+        result = subprocess.run(
+            [
+                shutil.which("bash"),
+                str(entrypoint),
+                sys.executable,
+                "-c",
+                "import json, os; print(json.dumps(dict(os.environ)))",
+            ],
+            env={"PATH": "/usr/bin:/bin"},
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        environments.append(json.loads(result.stdout))
+
+    assert environments[0] == environments[1]
+
+
 def test_activation_replaces_only_the_runtime_path_element(
     image_activation: dict[str, Any],
 ) -> None:
@@ -126,3 +198,10 @@ def test_activation_rejects_invalid_variable_name(
     image_activation["vars"]["export"][name] = "value"
     with pytest.raises(CondaWorkspacesError, match="variable name"):
         activation_script(image_activation)
+
+
+def test_activation_rejects_invalid_image_default_name(
+    image_activation: dict[str, Any],
+) -> None:
+    with pytest.raises(CondaWorkspacesError, match="variable name"):
+        activation_script(image_activation, ["X=$(exit 1)"])

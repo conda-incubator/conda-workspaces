@@ -32,6 +32,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
   run `conda workspace lock` after upgrading. (#244)
 - Support environment markers on PyPI dependencies, including `env-markers` in
   `[pypi-dependencies]` tables.
+- Set default environment variables for containers with
+  `conda workspace image --env-var NAME=VALUE`. They take precedence over values
+  from the manifest and activation hooks, and `docker run -e` can override them.
+  (#186)
 
 ### Changed
 

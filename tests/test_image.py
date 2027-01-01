@@ -403,6 +403,99 @@ def test_image_only_builds_supported_linux_targets(
         )
 
 
+@pytest.mark.parametrize(
+    "assignment",
+    [
+        "s3cret",
+        "=s3cret",
+        "1A=s3cret",
+        "A-B=s3cret",
+        "A=s3cret\nRUN true",
+        "A=s3cret\0",
+        "PATH=s3cret",
+        "CONDA_PREFIX=s3cret",
+        "PPID=s3cret",
+        "UID=s3cret",
+        "PS1=s3cret",
+    ],
+    ids=[
+        "no-value",
+        "no-name",
+        "digit",
+        "hyphen",
+        "newline",
+        "null",
+        "path",
+        "conda",
+        "read-only-in-bash",
+        "read-only-unless-inherited",
+        "removed-by-bash",
+    ],
+)
+def test_image_rejects_unusable_env_vars_without_showing_values(
+    image_workspace: Callable[..., tuple[WorkspaceConfig, WorkspaceContext]],
+    tmp_path: Path,
+    assignment: str,
+) -> None:
+    config, ctx = image_workspace()
+
+    with pytest.raises(CondaWorkspacesError, match="--env-var") as error:
+        WorkspaceImage.prepare(
+            config,
+            ctx,
+            environment="default",
+            platform="linux-64",
+            command=("python", "app.py"),
+            output=tmp_path / "result.oci.tar",
+            env_vars=(assignment,),
+        )
+
+    assert "s3cret" not in str(error.value)
+
+
+@pytest.mark.parametrize(
+    ("assignments", "expected_lines", "expected_values"),
+    [
+        (("A=b=c",), ['ENV A="b=c"'], {"A": "b=c"}),
+        (("A=",), ['ENV A=""'], {"A": ""}),
+        (
+            ("A=$HOME ${X} \"q\" 's' \\",),
+            ['ENV A="\\$HOME \\${X} \\"q\\" \'s\' \\\\"'],
+            {"A": "$HOME ${X} \"q\" 's' \\"},
+        ),
+        (("A=1", "B=2", "A=3"), ['ENV A="3"', 'ENV B="2"'], {"A": "3", "B": "2"}),
+    ],
+    ids=["equals", "empty", "special-characters", "repeated"],
+)
+def test_image_env_vars_are_literal_runtime_defaults(
+    image_workspace: Callable[..., tuple[WorkspaceConfig, WorkspaceContext]],
+    tmp_path: Path,
+    assignments: tuple[str, ...],
+    expected_lines: list[str],
+    expected_values: dict[str, str],
+) -> None:
+    config, ctx = image_workspace()
+    image = WorkspaceImage.prepare(
+        config,
+        ctx,
+        environment="default",
+        platform="linux-64",
+        command=("python", "app.py"),
+        output=tmp_path / "result.oci.tar",
+        env_vars=assignments,
+    )
+    build, final = image.recipe().split(" AS build\n", 1)[1].split("\nFROM ", 1)
+
+    assert [
+        line
+        for line in final.splitlines()
+        if line.startswith("ENV ") and not line.startswith("ENV PATH=")
+    ] == expected_lines
+    entrypoint_arguments = json.loads(build.splitlines()[-1].split(" ", 2)[2])
+    assert entrypoint_arguments[-len(expected_values) :] == list(expected_values)
+    assert image.preview()["env_vars"] == expected_values
+
+
 def test_image_install_does_not_depend_on_other_project_files(
     image_workspace: Callable[..., tuple[WorkspaceConfig, WorkspaceContext]],
     tmp_path: Path,
