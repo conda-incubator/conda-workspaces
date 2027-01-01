@@ -311,6 +311,24 @@ def configure_workspace_parser(parser: argparse.ArgumentParser) -> None:
             " --environment, --platform, --skip-unsolvable, or --output."
         ),
     )
+    lock_parser.add_argument(
+        "--expect-manifest",
+        default=None,
+        metavar="SHA256",
+        help=(
+            "Merge only if the workspace manifest still has this SHA-256"
+            " checksum. Requires --merge."
+        ),
+    )
+    lock_parser.add_argument(
+        "--expect-lock",
+        default=None,
+        metavar="SHA256",
+        help=(
+            "Merge only if conda.lock still has this SHA-256 checksum. Use"
+            " 'missing' if there was no conda.lock. Requires --merge."
+        ),
+    )
 
     export_parser = sub.add_parser(
         "export",
