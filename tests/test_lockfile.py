@@ -5316,10 +5316,28 @@ def test_merge_lockfiles_byte_stable_with_single_run(
     fake_solver_factory,
     resolved_envs_factory,
     write_fragment: Callable[[WorkspaceContext, dict, str], Path],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Merging per-platform fragments must match a single-run lockfile byte-for-byte."""
     ctx_single = workspace_ctx_factory(env_names=["default", "test"])
     fake_solver_factory()
+    solve = ResolvedEnvironment.solve_for_platform
+    shared = PackageRecord(
+        name="tzdata",
+        version="2026e",
+        build="0",
+        build_number=0,
+        url="https://conda.anaconda.org/conda-forge/noarch/tzdata-2026e-0.conda",
+        sha256="a" * 64,
+    )
+    monkeypatch.setattr(
+        ResolvedEnvironment,
+        "solve_for_platform",
+        lambda self, platform, **kwargs: [
+            *solve(self, platform, **kwargs),
+            *([shared] if self.name == "default" else []),
+        ],
+    )
     resolved_envs = resolved_envs_factory(
         default=["linux-64", "osx-arm64"],
         test=["linux-64", "osx-arm64"],
@@ -5329,7 +5347,6 @@ def test_merge_lockfiles_byte_stable_with_single_run(
 
     ctx_split = workspace_ctx_factory(env_names=["default", "test"])
     ctx_split.config.platforms.append("osx-arm64")
-    fake_solver_factory()
     resolved_envs_split = resolved_envs_factory(
         default=["linux-64", "osx-arm64"],
         test=["linux-64", "osx-arm64"],
@@ -5527,6 +5544,19 @@ def test_merge_lockfiles_keeps_targets_without_fragment(
     assert output.read_text(encoding="utf-8") == expected
 
 
+def test_merge_lockfiles_keeps_platforms_without_platform_list(
+    partial_merge: tuple[WorkspaceContext, Path],
+) -> None:
+    """Without a platform list, no locked platform counts as undeclared."""
+    ctx, fragment = partial_merge
+    ctx.config.platforms.clear()
+    expected = lockfile_path(ctx).read_text(encoding="utf-8")
+
+    merge_lockfiles([fragment], ctx)
+
+    assert lockfile_path(ctx).read_text(encoding="utf-8") == expected
+
+
 @pytest.mark.parametrize("removed", ["environment", "platform"])
 def test_merge_lockfiles_drops_undeclared_targets(
     partial_merge: tuple[WorkspaceContext, Path], removed: str
@@ -5556,12 +5586,14 @@ def test_merge_lockfiles_drops_undeclared_targets(
     [
         pytest.param("dependency", "for platform 'osx-arm64'", id="dependency"),
         pytest.param("channel", "Channel mismatch", id="channel"),
+        pytest.param("invalid", "existing conda.lock", id="invalid"),
         pytest.param("unreadable", "existing conda.lock", id="unreadable"),
     ],
 )
 def test_merge_lockfiles_rejects_kept_targets_that_do_not_fit_manifest(
     partial_merge: tuple[WorkspaceContext, Path],
     snapshot_tree: SnapshotTree,
+    monkeypatch: pytest.MonkeyPatch,
     change: str,
     reason: str,
 ) -> None:
@@ -5572,8 +5604,14 @@ def test_merge_lockfiles_rejects_kept_targets_that_do_not_fit_manifest(
         }
     elif change == "channel":
         ctx.config.channels.append(Channel("bioconda"))
-    else:
+    elif change == "invalid":
         lockfile_path(ctx).write_text("existing lock", encoding="utf-8")
+    else:
+
+        def deny(path: Path) -> None:
+            raise PermissionError(f"Permission denied: {path}")
+
+        monkeypatch.setattr(lockfile_module, "load_lockfile_path", deny)
     before = snapshot_tree(ctx.root)
 
     with pytest.raises(LockfileMergeError, match=reason):

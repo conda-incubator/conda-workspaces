@@ -1067,7 +1067,7 @@ class CondaLockLoader(EnvironmentSpecBase):
                     raise ValueError(
                         f"Environment {name!r} does not include platform {target!r}"
                     )
-                records = self.package_records_for_env_data(result, name, target)
+                records = self.package_records_for(name, target)
                 subdirs = {
                     record.subdir for record in records if record.subdir != "noarch"
                 }
@@ -1081,6 +1081,7 @@ class CondaLockLoader(EnvironmentSpecBase):
                     name,
                     target,
                     package_platform=next(iter(subdirs), target),
+                    records_by_url=self._records_index(),
                 )
                 selected_urls.update(
                     ref["conda"] for ref in env_data["packages"][target]
@@ -2712,6 +2713,11 @@ def merge_lockfiles(
                         f"The first record came from '{package_sources_by_url[url]}'.",
                     ],
                 )
+            else:
+                # A single run merges them too, which decides the key order.
+                packages_by_url[url] = CondaLockLoader.merge_package_records(
+                    existing, record, url
+                )
 
         for env_name, env_data in (data.get("environments") or {}).items():
             channels = env_data.get("channels")
@@ -2816,37 +2822,38 @@ def merge_lockfiles(
                     validated_refs.append(ref)
                 env_platforms[env_name][platform] = validated_refs
 
-    uncovered = [
-        (name, platform)
+    declared = {
+        name: resolved.platforms
         for name, resolved in resolve_all_environments(ctx.config).items()
-        for platform in resolved.platforms or [ctx.platform]
-        if (name, platform) not in seen_pairs
-    ]
-    kept: dict[str, list[str]] = {}
-    if uncovered and out_path.is_file():
+    }
+    covered = all(
+        platforms and all((name, platform) in seen_pairs for platform in platforms)
+        for name, platforms in declared.items()
+    )
+    if not covered and out_path.is_file():
         try:
             existing_lock = CondaLockLoader(out_path)
-            for name, platform in uncovered:
-                if (
-                    name in existing_lock.available_environments
-                    and platform in existing_lock.platforms_for(name)
-                ):
-                    kept.setdefault(name, []).append(platform)
+            kept: dict[str, list[str]] = {}
+            for name, platforms in declared.items():
+                if name not in existing_lock.available_environments:
+                    continue
+                for platform in existing_lock.platforms_for(name):
+                    # Without a platform list, every platform is declared.
+                    if (name, platform) not in seen_pairs and (
+                        not platforms or platform in platforms
+                    ):
+                        kept.setdefault(name, []).append(platform)
             kept_data = existing_lock.select(kept) if kept else {}
             for url, record in CondaLockLoader.package_records_by_url_from_data(
                 kept_data
             ).items():
                 update = packages_by_url.get(url)
-                # Equal records can differ in key order, so keep the existing one.
                 packages_by_url[url] = (
                     record
                     if update is None
-                    or document_values_equal(
-                        record, update, equal_value_pairs=equal_package_record_pairs
-                    )
                     else CondaLockLoader.merge_package_records(record, update, url)
                 )
-        except ValueError as exc:
+        except (OSError, ValueError) as exc:
             raise LockfileMergeError(
                 f"the existing conda.lock cannot be used: {exc}",
                 hints=["Run `conda workspace lock` to replace it."],
