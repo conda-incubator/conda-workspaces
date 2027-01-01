@@ -208,6 +208,29 @@ platform, the merged `conda.lock` is byte-stable with what a single-run
 is mutually exclusive with `--environment`, `--platform`,
 `--skip-unsolvable`, and `--output`.
 
+### Review a lock before writing it
+
+`--output` and `--merge` also work as a review step: solve once, look at the
+result, then write exactly what you reviewed. `--expect-manifest` and
+`--expect-lock` take the SHA-256 checksums of the manifest and `conda.lock`
+at the time of the review. If either file has changed since, the merge fails,
+names the file and writes nothing.
+
+```bash
+# Before the review
+manifest=$(sha256sum conda.toml | cut -d' ' -f1)
+lock=$(sha256sum conda.lock | cut -d' ' -f1)
+conda workspace lock --output proposal.lock
+
+# After the review
+conda workspace lock --merge proposal.lock \
+  --expect-manifest "$manifest" --expect-lock "$lock"
+```
+
+If there is no `conda.lock` yet, pass `--expect-lock missing`. The
+comparison runs while the merge holds the workspace lock, so no other
+`conda workspace` command can change the files in between.
+
 You can also point to a specific manifest with `--file` / `-f`:
 
 ```bash

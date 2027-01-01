@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+from contextlib import contextmanager
 from io import StringIO
 from pathlib import Path
 from types import SimpleNamespace
@@ -17,10 +19,13 @@ from conda_workspaces.exceptions import (
     EnvironmentNotFoundError,
     PlatformError,
 )
+from conda_workspaces.publication import WorkspacePublication
 
 from ..conftest import make_args
 
 if TYPE_CHECKING:
+    from collections.abc import Callable, Generator
+
     from tests.conftest import SnapshotTree
 
 _DEFAULTS = {
@@ -29,6 +34,8 @@ _DEFAULTS = {
     "platform": None,
     "skip_unsolvable": False,
     "merge": None,
+    "expect_manifest": None,
+    "expect_lock": None,
     "output": None,
     "dry_run": False,
 }
@@ -445,6 +452,128 @@ def test_lock_merge_rejects_incompatible_flags(
         execute_lock(
             make_args(_DEFAULTS, merge=[str(frag)], **incompatible),
         )
+
+
+@pytest.fixture
+def reviewed_merge(
+    pixi_workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> Callable[..., int]:
+    """Return a ``--merge`` call that expects the files as they are right now."""
+    monkeypatch.chdir(pixi_workspace)
+    lock = pixi_workspace / "conda.lock"
+    lock.write_text("reviewed", encoding="utf-8")
+    (pixi_workspace / "proposal.lock").write_text("proposal", encoding="utf-8")
+    monkeypatch.setattr(
+        "conda_workspaces.cli.workspace.lock.merge_lockfiles",
+        lambda paths, ctx, *, dry_run, publish_lockfile: (
+            None if dry_run else publish_lockfile("merged")
+        ),
+    )
+    expected = {
+        "expect_manifest": hashlib.sha256(
+            (pixi_workspace / "pixi.toml").read_bytes()
+        ).hexdigest(),
+        "expect_lock": hashlib.sha256(lock.read_bytes()).hexdigest().upper(),
+    }
+
+    def merge(**overrides: object) -> int:
+        return execute_lock(
+            make_args(_DEFAULTS, merge=["proposal.lock"], **{**expected, **overrides})
+        )
+
+    return merge
+
+
+@pytest.mark.parametrize("dry_run", [False, True], ids=["write", "dry-run"])
+@pytest.mark.parametrize("locked", [True, False], ids=["locked", "missing"])
+def test_lock_merge_accepts_expected_state(
+    pixi_workspace: Path,
+    reviewed_merge: Callable[..., int],
+    dry_run: bool,
+    locked: bool,
+) -> None:
+    lock = pixi_workspace / "conda.lock"
+    overrides = {}
+    if not locked:
+        lock.unlink()
+        overrides["expect_lock"] = "missing"
+
+    assert reviewed_merge(dry_run=dry_run, **overrides) == 0
+
+    if not dry_run:
+        assert lock.read_text(encoding="utf-8") == "merged"
+
+
+@pytest.mark.parametrize("dry_run", [False, True], ids=["write", "dry-run"])
+@pytest.mark.parametrize(
+    ("changed", "content", "overrides"),
+    [
+        pytest.param("pixi.toml", "\n# changed\n", {}, id="manifest"),
+        pytest.param("conda.lock", "changed", {}, id="lock"),
+        pytest.param("conda.lock", None, {}, id="lock-removed"),
+        pytest.param("conda.lock", "", {"expect_lock": "missing"}, id="lock-created"),
+    ],
+)
+def test_lock_merge_rejects_unexpected_state(
+    pixi_workspace: Path,
+    reviewed_merge: Callable[..., int],
+    snapshot_tree: SnapshotTree,
+    changed: str,
+    content: str | None,
+    overrides: dict[str, str],
+    dry_run: bool,
+) -> None:
+    path = pixi_workspace / changed
+    if content is None:
+        path.unlink()
+    else:
+        path.write_text(path.read_text(encoding="utf-8") + content, encoding="utf-8")
+    (pixi_workspace / ".conda").mkdir(exist_ok=True)
+    (pixi_workspace / ".conda" / "workspace.lock").write_bytes(b"\0" * 4096)
+    before = snapshot_tree(pixi_workspace)
+
+    with pytest.raises(CondaWorkspacesError, match=f"{changed} changed since"):
+        reviewed_merge(dry_run=dry_run, **overrides)
+
+    assert snapshot_tree(pixi_workspace) == before
+
+
+def test_lock_merge_checks_expected_state_under_workspace_lock(
+    pixi_workspace: Path,
+    reviewed_merge: Callable[..., int],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Another process may publish while the merge waits for the workspace lock."""
+    lock = pixi_workspace / "conda.lock"
+    guard = WorkspacePublication.guard
+
+    @contextmanager
+    def wait_for_other_process(self: WorkspacePublication) -> Generator[None]:
+        lock.write_text("newer", encoding="utf-8")
+        with guard(self):
+            yield
+
+    monkeypatch.setattr(WorkspacePublication, "guard", wait_for_other_process)
+
+    with pytest.raises(CondaWorkspacesError, match="conda.lock changed since"):
+        reviewed_merge()
+
+    assert lock.read_text(encoding="utf-8") == "newer"
+
+
+@pytest.mark.parametrize("option", ["expect_manifest", "expect_lock"])
+def test_lock_expected_state_requires_merge(
+    pixi_workspace: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capture_generate_lockfile: list[dict],
+    option: str,
+) -> None:
+    monkeypatch.chdir(pixi_workspace)
+
+    with pytest.raises(CondaValueError, match="require --merge"):
+        execute_lock(make_args(_DEFAULTS, **{option: "a" * 64}))
+
+    assert capture_generate_lockfile == []
 
 
 def test_lock_merge_no_matches_raises(

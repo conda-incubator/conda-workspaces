@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from contextlib import nullcontext
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -9,9 +10,16 @@ from typing import TYPE_CHECKING
 from conda.exceptions import CondaValueError
 from rich.console import Console
 
-from ...exceptions import EnvironmentNotFoundError
-from ...lockfile import generate_lockfile, lockfile_path, merge_lockfiles
-from ...paths import output_paths_collide
+from ...exceptions import CondaWorkspacesError, EnvironmentNotFoundError
+from ...lockfile import (
+    MAX_LOCKFILE_BYTES,
+    generate_lockfile,
+    lockfile_path,
+    merge_lockfiles,
+)
+from ...manifests.base import MAX_MANIFEST_BYTES
+from ...models import LockfileStatus
+from ...paths import output_paths_collide, read_regular_file_bytes
 from ...publication import WorkspacePublication
 from ...resolver import known_platforms, resolve_all_environments, resolve_environment
 from .. import status
@@ -36,6 +44,8 @@ def execute_lock(args: argparse.Namespace, *, console: Console | None = None) ->
     requested_platforms: list[str] | None = getattr(args, "platform", None) or None
     skip_unsolvable: bool = bool(getattr(args, "skip_unsolvable", False))
     merge_patterns: list[str] | None = getattr(args, "merge", None) or None
+    expect_manifest: str | None = getattr(args, "expect_manifest", None)
+    expect_lock: str | None = getattr(args, "expect_lock", None)
     output_path: Path | None = getattr(args, "output", None)
     dry_run: bool = bool(getattr(args, "dry_run", False))
     WorkspacePublication.validate_manifest_path(Path(config.manifest_path))
@@ -87,6 +97,27 @@ def execute_lock(args: argparse.Namespace, *, console: Console | None = None) ->
             publication.guard() if publication is not None else nullcontext()
         )
         with publication_guard:
+            for path, maximum_bytes, expected in (
+                (Path(config.manifest_path), MAX_MANIFEST_BYTES, expect_manifest),
+                (lockfile_path(ctx), MAX_LOCKFILE_BYTES, expect_lock),
+            ):
+                if expected is None:
+                    continue
+                actual = (
+                    hashlib.sha256(
+                        read_regular_file_bytes(
+                            path, maximum_bytes=maximum_bytes, label=path.name
+                        )
+                    ).hexdigest()
+                    if path.exists()
+                    else LockfileStatus.MISSING
+                )
+                if actual != expected.lower():
+                    raise CondaWorkspacesError(
+                        f"{path.name} changed since the review."
+                        f" Expected {expected}, found {actual}.",
+                        hints=["Review the new state, then run the merge again."],
+                    )
             merge_lockfiles(
                 fragments,
                 ctx,
@@ -98,6 +129,9 @@ def execute_lock(args: argparse.Namespace, *, console: Console | None = None) ->
         action = "Would update" if dry_run else "Updated"
         console.print(f"[bold cyan]{action}[/bold cyan] [bold]conda.lock[/bold]")
         return 0
+
+    if expect_manifest is not None or expect_lock is not None:
+        raise CondaValueError("--expect-manifest and --expect-lock require --merge.")
 
     if output_path is None and (env_name or requested_platforms or skip_unsolvable):
         raise CondaValueError(

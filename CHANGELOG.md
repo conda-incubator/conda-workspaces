@@ -8,6 +8,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- Add `--expect-manifest` and `--expect-lock` to `conda workspace lock --merge`.
+  They take the SHA-256 checksums of the files you reviewed. If either file has
+  changed since, the merge fails and writes nothing. `--expect-lock missing`
+  means there was no `conda.lock`. (#269)
 - Read PEP 735 `[dependency-groups]` from `pyproject.toml`. An environment that
   lists a group name in its `features` gets the group's requirements as PyPI
   dependencies, including those from `include-group`. A group named `default`
