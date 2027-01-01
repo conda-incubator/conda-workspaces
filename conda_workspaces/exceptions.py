@@ -389,9 +389,12 @@ class TaskExecutionError(CondaWorkspacesError):
     """Raised when a task command exits with a non-zero status."""
 
     def __init__(self, task_name: str, exit_code: int) -> None:
+        # A negative code is the signal that ended the task, which shells add to 128.
+        return_code = exit_code if exit_code >= 0 else 128 - exit_code
         super().__init__(
-            f"Task '{task_name}' failed with exit code {exit_code}.",
+            f"Task '{task_name}' failed with exit code {return_code}.",
         )
+        self.return_code = return_code
 
 
 class NoTaskFileError(CondaWorkspacesError):

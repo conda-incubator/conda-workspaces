@@ -60,6 +60,12 @@ jobs:
       - uses: prefix-dev/setup-pixi@d1af373bdf6d2a003fc7eb787cdc422fc85ab0aa # v0.11.4
         with:
           environments: test-py3${{ matrix.python-minor }}
+      # Ubuntu blocks the PID namespaces that the stop signal tests run in.
+      - name: Allow user namespaces
+        if: runner.os == 'Linux'
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          unshare --user --map-root-user --pid --fork true
       - name: Run tests
         run: pixi run -e test-py3${{ matrix.python-minor }} test-cov
       - name: Upload coverage to Codecov

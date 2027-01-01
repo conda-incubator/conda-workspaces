@@ -74,6 +74,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
   run alphabetically, so `depends-on = ["test", "lint"]` ran `lint` first. To
   keep that order, write `depends-on = ["lint", "test"]`. If `test` needs `lint`
   to finish first, give `test` its own `depends-on = ["lint"]` instead.
+- `conda task run` now exits with the exit code of the failed task instead of 1,
+  as pixi does. A task ended by a signal gives 128 plus the signal number.
 
 ### Fixed
 
@@ -91,6 +93,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 - Fail with a normal error if `[system-requirements]` contains a version range,
   such as `libc = "2.28.*"`. Locking for another system crashed with the rattler
   solver.
+- Let a running task clean up when its container is stopped and `conda task run`
+  is the container's first process. The stop signal never reached the task.
 - `conda workspace info --json` now reports dependencies from standard
   `pyproject.toml` metadata instead of failing. Provenance adds `source`
   (`workspace` or `project`), and `location` is `null` for `project`. (#265)

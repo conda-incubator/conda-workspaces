@@ -3,13 +3,19 @@
 from __future__ import annotations
 
 import os
+import signal
 import tempfile
+from contextlib import contextmanager, suppress
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from conda.base.constants import on_win
 from conda.base.context import context
 from conda.gateways.subprocess import subprocess_call
 from conda.utils import wrap_subprocess_call
+
+if TYPE_CHECKING:
+    from collections.abc import Generator
 
 Command = str | list[str]
 
@@ -33,9 +39,46 @@ class SubprocessShell:
         """Execute *cmd* and return the process exit code."""
         run_env = self._build_env(env, clean_env)
 
-        if conda_prefix is not None:
-            return self._run_in_env(cmd, run_env, cwd, conda_prefix)
-        return self._run_direct(cmd, run_env, cwd)
+        with self.forward_stop_signal() as received:
+            if conda_prefix is not None:
+                exit_code = self._run_in_env(cmd, run_env, cwd, conda_prefix)
+            else:
+                exit_code = self._run_direct(cmd, run_env, cwd)
+        # A task can exit successfully after a stop signal. Report the signal, so
+        # that the tasks depending on it don't start.
+        return -received[0] if received else exit_code
+
+    @contextmanager
+    def forward_stop_signal(self) -> Generator[list[int]]:
+        """Stop the command properly when this is a container's first process.
+
+        Linux ignores signals that process 1 has no handler for, and ends the
+        container as soon as it exits. Pass SIGTERM on to all other processes and
+        wait for them to finish. Yields the list of received signals.
+
+        SIGINT keeps its default behavior. Terminals already send it to every
+        process, and shells start background processes that ignore it.
+        """
+        received: list[int] = []
+        if os.getpid() != 1:
+            yield received
+            return
+
+        def forward(signum: int, _frame: object) -> None:
+            received.append(signum)
+            with suppress(ProcessLookupError):
+                os.kill(-1, signum)
+
+        previous = signal.signal(signal.SIGTERM, forward)
+        try:
+            yield received
+            while received:
+                try:
+                    os.wait()
+                except ChildProcessError:
+                    break
+        finally:
+            signal.signal(signal.SIGTERM, previous)
 
     def _build_env(self, extra: dict[str, str], clean: bool) -> dict[str, str]:
         """Build the environment variable mapping for a subprocess."""

@@ -12,6 +12,7 @@ from conda.base.context import Context
 from conda.utils import quote_for_shell
 
 import conda_workspaces.cli.task.run as run_mod
+from conda_workspaces.cli.main import execute_task, generate_task_parser
 from conda_workspaces.cli.task.run import execute_run
 from conda_workspaces.context import WorkspaceContext
 from conda_workspaces.exceptions import (
@@ -627,6 +628,22 @@ def test_execute_run_failure(tmp_path, fake_shell):
     fake_shell.return_code = 1
     with pytest.raises(TaskExecutionError, match="fail"):
         execute_run(_run_args(task_file, task_name="fail"))
+
+
+@pytest.mark.parametrize("command", ["fail", "ad-hoc"])
+@pytest.mark.parametrize(
+    ("task_code", "expected"), [(3, 3), (-15, 143)], ids=["failure", "signal"]
+)
+def test_execute_task_returns_exit_code_of_task(
+    tmp_path, capsys, fake_shell, command, task_code, expected
+):
+    task_file = tmp_path / "conda.toml"
+    task_file.write_text('[tasks]\nfail = "exit 3"\n')
+    fake_shell.return_code = task_code
+    args = generate_task_parser().parse_args(["--file", str(task_file), "run", command])
+
+    assert execute_task(args) == expected
+    assert f"failed with exit code {expected}." in capsys.readouterr().err
 
 
 def test_execute_run_failure_with_deps(tmp_path, capsys, fake_shell):
