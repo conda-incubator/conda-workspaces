@@ -108,10 +108,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 - Accept a lockfile when a dependency is pinned to one of these channels. It was
   reported as out of date right after locking.
 - Lock environments that declare `cuda` on machines without CUDA, as pixi does.
-  This failed unless `CONDA_OVERRIDE_CUDA` was set. Packages that need the
-  declared `archspec` can now be locked on any machine too. Machines with CUDA
-  now also solve for the declared version instead of the installed one, so
-  declare the version your packages need.
+  This failed unless `CONDA_OVERRIDE_CUDA` was set. The same goes for `archspec`
+  and for virtual packages that a conda plugin adds, such as `__cuda_arch`.
+  Machines that have these now also solve for the declared version instead of
+  the installed one, so declare the version your packages need.
 
 ## 0.14.1 — 2026-12-19
 
