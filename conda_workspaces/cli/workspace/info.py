@@ -17,7 +17,7 @@ from ...envs import get_environment_info, list_installed_packages
 from ...exceptions import WorkspaceParseError
 from ...lockfile import lockfile_status
 from ...manifests import find_parser
-from ...models import LockfileStatus, redact_channel_name, redact_url_text
+from ...models import Feature, LockfileStatus, redact_channel_name, redact_url_text
 from ...resolver import known_platforms, resolve_all_environments, resolve_environment
 from .. import status
 from . import workspace_context_from_args
@@ -259,6 +259,7 @@ def _environment_details(
             "Could not locate the selected workspace tables",
         )
 
+    requires_python = config.features[Feature.DEFAULT_NAME].requires_python
     details: list[dict[str, object]] = []
     for env_name, environment in config.environments.items():
         base = resolve_environment(config, env_name)
@@ -291,6 +292,9 @@ def _environment_details(
                             name,
                             redact_url_text(dep.conda_build_form()),
                             locations["dependencies"].get(name),
+                            "[project] requires-python"
+                            if dep is requires_python
+                            else None,
                         )
                         for name, dep in resolved.conda_dependencies.items()
                     },
@@ -303,6 +307,7 @@ def _environment_details(
                             name,
                             dep.redacted().to_toml(),
                             locations["pypi-dependencies"].get(name),
+                            dep.origin,
                         )
                         for name, dep in resolved.pypi_dependencies.items()
                     },
@@ -337,8 +342,14 @@ def _dependency_detail(
     name: str,
     spec: object,
     location: DependencyLocation | None,
+    origin: str | None,
 ) -> dict[str, object]:
     """Return one resolved dependency and its winning manifest declaration."""
+    if origin is not None:
+        return {
+            "spec": spec,
+            "provenance": {"source": "project", "table": origin, "location": None},
+        }
     if location is None:
         raise WorkspaceParseError(
             config.manifest_path,
@@ -346,6 +357,7 @@ def _dependency_detail(
         )
 
     provenance = {
+        "source": "workspace",
         "table": location.table_name(dependency_key, namespace),
         "location": {
             "environment": location.environment,

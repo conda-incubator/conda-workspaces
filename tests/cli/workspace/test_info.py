@@ -11,6 +11,7 @@ from conda.exceptions import ArgumentError, CondaValueError
 from rich.console import Console
 
 from conda_workspaces.cli.workspace.info import execute_info
+from conda_workspaces.exceptions import WorkspaceParseError
 from conda_workspaces.models import LockfileStatus
 
 from ..conftest import make_args
@@ -26,6 +27,24 @@ _DEFAULTS = {
     "json": False,
     "packages": False,
 }
+
+
+@pytest.fixture
+def pyproject_info_details(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    rich_console: Console,
+):
+    def load(tool: str, manifest: str) -> dict[str, dict[str, object]]:
+        (tmp_path / "pyproject.toml").write_text(
+            manifest.replace("{tool}", tool), encoding="utf-8"
+        )
+        monkeypatch.chdir(tmp_path)
+        execute_info(make_args(_DEFAULTS, json=True), console=rich_console)
+        data = json.loads(rich_console.file.getvalue())
+        return {detail["name"]: detail for detail in data["environment_details"]}
+
+    return load
 
 
 def test_info_workspace_overview(
@@ -293,6 +312,9 @@ vcs = {{ git = "https://example.com/repo.git", branch = "main" }}
 [{prefix}feature.test.target.linux-64-cuda.dependencies]
 shared = ">=3"
 
+[{prefix}feature.test.target.linux-64-cuda.pypi-dependencies]
+flask = ">=3"
+
 [{prefix}environments.test]
 features = ["test"]
 
@@ -328,6 +350,7 @@ standalone = ">=1"
     conda = resolution["conda_dependencies"]
     pypi = resolution["pypi_dependencies"]
     assert conda["python"]["provenance"] == {
+        "source": "workspace",
         "table": f"[{prefix}dependencies]",
         "location": {
             "environment": None,
@@ -337,6 +360,7 @@ standalone = ">=1"
         "inherited_from": f"[{prefix}workspace.dependencies]",
     }
     assert conda["shared"]["spec"].endswith(">=4")
+    assert conda["shared"]["provenance"]["source"] == "workspace"
     assert conda["shared"]["provenance"]["table"] == (
         f"[{prefix}environments.test.target.linux-64-cuda.dependencies]"
     )
@@ -351,6 +375,7 @@ standalone = ">=1"
     assert conda["private"]["provenance"]["table"] == (
         f"[{prefix}environments.test.dependencies]"
     )
+    assert pypi["requests"]["provenance"]["source"] == "workspace"
     assert pypi["requests"]["provenance"]["table"] == (
         f"[{prefix}feature.test.pypi-dependencies]"
     )
@@ -364,12 +389,336 @@ standalone = ">=1"
         "git": "https://example.com/repo.git",
         "branch": "main",
     }
+    assert pypi["flask"]["provenance"] == {
+        "source": "workspace",
+        "table": (f"[{prefix}feature.test.target.linux-64-cuda.pypi-dependencies]"),
+        "location": {
+            "environment": None,
+            "feature": "test",
+            "platform": "linux-64-cuda",
+        },
+    }
 
     isolated = details["isolated"]
     assert isolated["features"] == []
     assert isolated["no_default_feature"] is True
     isolated_conda = isolated["resolutions"][0]["conda_dependencies"]
     assert set(isolated_conda) == {"standalone"}
+
+
+@pytest.mark.parametrize("tool", ["conda", "pixi"], ids=["conda", "pixi"])
+def test_info_json_filtered_workspace_pypi_declaration_uses_project_origin(
+    pyproject_info_details,
+    tool: str,
+) -> None:
+    details = pyproject_info_details(
+        tool,
+        """\
+[project]
+name = "pkg"
+dependencies = ["requests>=2"]
+
+[tool.{tool}.pypi-dependencies]
+requests = { version = ">=1", env-markers = "sys_platform == 'win32'" }
+
+[tool.{tool}.workspace]
+channels = ["conda-forge"]
+platforms = ["linux-64", "win-64"]
+""",
+    )
+
+    resolutions = {
+        resolution["platform"]: resolution
+        for resolution in details["default"]["resolutions"]
+    }
+    linux = resolutions["linux-64"]["pypi_dependencies"]["requests"]
+    assert linux["provenance"] == {
+        "source": "project",
+        "table": "[project] dependencies",
+        "location": None,
+    }
+    win = resolutions["win-64"]["pypi_dependencies"]["requests"]
+    assert win["provenance"] == {
+        "source": "workspace",
+        "table": f"[tool.{tool}.pypi-dependencies]",
+        "location": {"environment": None, "feature": None, "platform": None},
+    }
+
+
+@pytest.mark.parametrize("tool", ["conda", "pixi"], ids=["conda", "pixi"])
+def test_info_json_project_dependency_provenance(
+    pyproject_info_details,
+    tool: str,
+) -> None:
+    details = pyproject_info_details(
+        tool,
+        """\
+[project]
+name = "My_App"
+requires-python = ">=3.11"
+dependencies = ["requests>=2"]
+
+[project.optional-dependencies]
+test = ["coverage[toml]", "pytest>=8", "requests<3"]
+all = ["my.app[test,docs]", "urllib3<3"]
+Docs = ["sphinx"]
+overlap = ["extra-only", "shared>=1"]
+
+[dependency-groups]
+dev = ["my-app[all]", "pytest<9", {include-group = "tools"}]
+tools = ["ruff"]
+overlap = ["group-only", "shared>=2"]
+
+[tool.{tool}.workspace]
+channels = ["conda-forge"]
+platforms = ["linux-64"]
+
+[tool.{tool}.environments]
+plain = []
+test = ["test"]
+dev = ["dev"]
+overlap = ["overlap"]
+""",
+    )
+
+    plain_resolution = details["plain"]["resolutions"][0]
+    assert plain_resolution["conda_dependencies"]["python"]["provenance"] == {
+        "source": "project",
+        "table": "[project] requires-python",
+        "location": None,
+    }
+    assert plain_resolution["pypi_dependencies"]["requests"]["provenance"] == {
+        "source": "project",
+        "table": "[project] dependencies",
+        "location": None,
+    }
+
+    test_pypi = details["test"]["resolutions"][0]["pypi_dependencies"]
+    assert test_pypi["coverage"]["provenance"] == {
+        "source": "project",
+        "table": "[project.optional-dependencies] test",
+        "location": None,
+    }
+    assert test_pypi["pytest"]["provenance"]["table"] == (
+        "[project.optional-dependencies] test"
+    )
+    assert test_pypi["requests"]["provenance"]["table"] == (
+        "[project.optional-dependencies] test"
+    )
+
+    dev_pypi = details["dev"]["resolutions"][0]["pypi_dependencies"]
+    assert dev_pypi["coverage"]["provenance"]["table"] == (
+        "[project.optional-dependencies] test"
+    )
+    assert dev_pypi["requests"]["provenance"]["table"] == (
+        "[project.optional-dependencies] test"
+    )
+    assert dev_pypi["sphinx"]["provenance"]["table"] == (
+        "[project.optional-dependencies] Docs"
+    )
+    assert dev_pypi["urllib3"]["provenance"]["table"] == (
+        "[project.optional-dependencies] all"
+    )
+    assert dev_pypi["pytest"]["provenance"]["table"] == "[dependency-groups] dev"
+    assert dev_pypi["ruff"]["provenance"]["table"] == "[dependency-groups] tools"
+    assert {dependency["provenance"]["source"] for dependency in dev_pypi.values()} == {
+        "project"
+    }
+
+    overlap_pypi = details["overlap"]["resolutions"][0]["pypi_dependencies"]
+    assert set(overlap_pypi) == {"group-only", "requests", "shared"}
+    assert overlap_pypi["group-only"]["provenance"] == {
+        "source": "project",
+        "table": "[dependency-groups] overlap",
+        "location": None,
+    }
+    assert overlap_pypi["shared"]["provenance"]["table"] == (
+        "[dependency-groups] overlap"
+    )
+
+
+@pytest.mark.parametrize("tool", ["conda", "pixi"], ids=["conda", "pixi"])
+@pytest.mark.parametrize(
+    ("metadata", "expected_table", "other_dependency"),
+    [
+        (
+            '[project.optional-dependencies]\ndefault = ["opt-only", "shared<3"]',
+            "[project.optional-dependencies] default",
+            "opt-only",
+        ),
+        (
+            '[dependency-groups]\ndefault = ["grp-only", "shared>=2"]',
+            "[dependency-groups] default",
+            "grp-only",
+        ),
+    ],
+    ids=["optional-default", "group-default"],
+)
+def test_info_json_project_default_metadata(
+    pyproject_info_details,
+    tool: str,
+    metadata: str,
+    expected_table: str,
+    other_dependency: str,
+) -> None:
+    details = pyproject_info_details(
+        tool,
+        (
+            '[project]\nname = "pkg"\ndependencies = ["shared>=1"]\n\n'
+            f"{metadata}\n\n"
+            "[tool.{tool}.workspace]\n"
+            'channels = ["conda-forge"]\n'
+            'platforms = ["linux-64"]\n'
+        ),
+    )
+
+    pypi = details["default"]["resolutions"][0]["pypi_dependencies"]
+    assert set(pypi) == {"shared", other_dependency}
+    for name in pypi:
+        assert pypi[name]["provenance"] == {
+            "source": "project",
+            "table": expected_table,
+            "location": None,
+        }
+
+
+@pytest.mark.parametrize("tool", ["conda", "pixi"], ids=["conda", "pixi"])
+@pytest.mark.parametrize(
+    ("python_table", "expected_table", "expected_platform"),
+    [
+        (
+            "dependencies",
+            "[tool.{tool}.dependencies]",
+            None,
+        ),
+        (
+            "target.linux-64.dependencies",
+            "[tool.{tool}.target.linux-64.dependencies]",
+            "linux-64",
+        ),
+    ],
+    ids=["top-level", "platform-target"],
+)
+def test_info_json_workspace_declaration_wins_over_project_metadata(
+    pyproject_info_details,
+    tool: str,
+    python_table: str,
+    expected_table: str,
+    expected_platform: str | None,
+) -> None:
+    details = pyproject_info_details(
+        tool,
+        (
+            '[project]\nname = "pkg"\nrequires-python = ">=3.11"\n'
+            'dependencies = ["requests>=2"]\n\n'
+            f"[tool.{{tool}}.{python_table}]\n"
+            'python = "3.12.*"\n\n'
+            '[tool.{tool}.pypi-dependencies]\nrequests = ">=1"\n\n'
+            '[tool.{tool}.workspace]\nchannels = ["conda-forge"]\n'
+            'platforms = ["linux-64"]\n'
+        ),
+    )
+
+    resolution = details["default"]["resolutions"][0]
+    assert resolution["conda_dependencies"]["python"]["provenance"] == {
+        "source": "workspace",
+        "table": expected_table.replace("{tool}", tool),
+        "location": {
+            "environment": None,
+            "feature": None,
+            "platform": expected_platform,
+        },
+    }
+    assert resolution["pypi_dependencies"]["requests"]["provenance"] == {
+        "source": "workspace",
+        "table": f"[tool.{tool}.pypi-dependencies]",
+        "location": {"environment": None, "feature": None, "platform": None},
+    }
+
+
+@pytest.mark.parametrize(
+    ("tables", "expected"),
+    [
+        (
+            """\
+dependencies = ["requests>=2"]
+[tool.conda.pypi-dependencies]
+requests = { version = ">=1", env-markers = "python_version < '3.12'" }
+""",
+            {"[tool.conda.pypi-dependencies]", "[project] dependencies"},
+        ),
+        (
+            """\
+dependencies = ["pyyaml>=5; python_version < '3.12'"]
+[tool.conda.pypi-dependencies]
+PyYAML = ">=6"
+""",
+            {"[tool.conda.pypi-dependencies]", "[project] dependencies"},
+        ),
+        (
+            """\
+dependencies = ["ruamel.yaml>=0.17; python_version < '3.12'"]
+[tool.conda.pypi-dependencies]
+"ruamel.yaml" = ">=0.18"
+""",
+            {"[tool.conda.pypi-dependencies]", "[project] dependencies"},
+        ),
+        (
+            """\
+dependencies = ["requests>=2"]
+[tool.conda.pypi-dependencies]
+requests = ">=1"
+[tool.conda.feature.windows.pypi-dependencies]
+requests = { version = ">=5", env-markers = "sys_platform == 'win32'" }
+[tool.conda.environments]
+default = ["windows"]
+""",
+            {"[project] dependencies"},
+        ),
+    ],
+    ids=["workspace-marker", "spelling", "dotted-name", "inapplicable-override"],
+)
+def test_info_json_mixed_pypi_declarations_name_their_tables(
+    pyproject_info_details,
+    tables: str,
+    expected: set[str],
+) -> None:
+    details = pyproject_info_details(
+        "conda",
+        f"""\
+[project]
+name = "pkg"
+requires-python = ">=3.10"
+{tables}
+[tool.conda.workspace]
+channels = ["conda-forge"]
+platforms = ["linux-64"]
+""",
+    )
+
+    pypi = details["default"]["resolutions"][0]["pypi_dependencies"]
+    assert {entry["provenance"]["table"] for entry in pypi.values()} == expected
+
+
+def test_info_json_does_not_credit_unused_requires_python(
+    pyproject_info_details,
+) -> None:
+    with pytest.raises(
+        WorkspaceParseError, match="declaration for dependency 'python'"
+    ):
+        pyproject_info_details(
+            "conda",
+            """\
+[project]
+name = "pkg"
+requires-python = ">=3.10"
+[tool.conda.feature.default.dependencies]
+python = "3.12.*"
+[tool.conda.workspace]
+channels = ["conda-forge"]
+platforms = ["linux-64"]
+""",
+        )
 
 
 def test_info_json_packages_are_opt_in(

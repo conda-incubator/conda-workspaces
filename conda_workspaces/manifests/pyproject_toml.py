@@ -311,13 +311,14 @@ class PyprojectTomlParser(ManifestParser):
                 raise WorkspaceParseError(path, f"[{table}] must be a table.")
         groups, extras = tables.values()
         default = Feature.DEFAULT_NAME
-        conda_dependencies = config.features[default].conda_dependencies
+        feature = config.features[default]
         version = data.get("project", {}).get("requires-python")
-        if version and "python" not in conda_dependencies:
+        if version and "python" not in feature.conda_dependencies:
             # conda reads some invalid values, such as "3", as a version to match.
             SpecifierSet(str(version))
             # MatchSpec(version=...) misreads "==3.11.*" and rejects spaces.
-            conda_dependencies["python"] = MatchSpec(f"python {version}")
+            feature.requires_python = MatchSpec(f"python {version}")
+            feature.conda_dependencies["python"] = feature.requires_python
         try:
             # Extras have the same shape as groups, so one resolver reads both.
             group_resolver = DependencyGroupResolver(groups)
@@ -335,15 +336,27 @@ class PyprojectTomlParser(ManifestParser):
                         environment.features[index] = feature_name
                         selected.add(feature_name)
             dependencies = {default: project.get("dependencies", [])}
+            project_resolver = DependencyGroupResolver(dependencies)
+            labels: dict[DependencyGroupResolver, dict[str, str]] = {
+                project_resolver: {default: "[project] dependencies"},
+                extra_resolver: {
+                    canonicalize_name(name): f"[project.optional-dependencies] {name}"
+                    for name in extras
+                },
+                group_resolver: {
+                    canonicalize_name(name): f"[dependency-groups] {name}"
+                    for name in groups
+                },
+            }
             for name, resolver in (
-                (default, DependencyGroupResolver(dependencies)),
+                (default, project_resolver),
                 *(
                     (name, readers[canonicalize_name(name)])
                     for name in sorted(selected)
                 ),
             ):
                 feature = config.features.setdefault(name, Feature(name=name))
-                for requirement in self.expand_requirements(
+                for requirement, source, group in self.expand_requirements(
                     resolver,
                     name,
                     path,
@@ -354,6 +367,7 @@ class PyprojectTomlParser(ManifestParser):
                     dependency = replace(
                         PyPIDependency.from_requirement(requirement),
                         name=re.sub("[-_]+", "-", requirement.name).lower(),
+                        origin=labels[source][group],
                     )
                     seen = feature.requirements.get(dependency.key)
                     feature.requirements[dependency.key] = (
@@ -388,8 +402,8 @@ class PyprojectTomlParser(ManifestParser):
         extras: DependencyGroupResolver,
         parents: tuple[str, ...] = (),
         expanded: set[str] | None = None,
-    ) -> Iterator[Requirement]:
-        """Yield the requirements of a group or extra and those it refers to.
+    ) -> Iterator[tuple[Requirement, DependencyGroupResolver, str]]:
+        """Yield each requirement with the resolver and group that list it.
 
         A requirement on the project itself stands for the extras it names.
 
@@ -409,7 +423,7 @@ class PyprojectTomlParser(ManifestParser):
             if isinstance(item, DependencyGroupInclude):
                 references = [(resolver, item.include_group)]
             elif canonicalize_name(item.name) != project:
-                yield item
+                yield item, resolver, name
                 continue
             elif item.specifier or item.url or item.marker:
                 raise WorkspaceParseError(

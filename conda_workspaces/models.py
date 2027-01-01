@@ -378,6 +378,9 @@ class PyPIDependency:
 
     *marker* is a PEP 508 environment marker. *when* is the part of it that
     depends on the Python version, as a conda condition for the solver.
+
+    *origin* is the standard ``pyproject.toml`` table that lists a requirement. It
+    is ``None`` for dependencies in workspace tables.
     """
 
     name: str
@@ -392,6 +395,7 @@ class PyPIDependency:
     url: str | None = None
     marker: str | None = None
     when: str | None = None
+    origin: str | None = field(default=None, compare=False)
 
     def __post_init__(self) -> None:
         # conda only accepts lowercase extras, and Python treats spellings alike.
@@ -491,7 +495,8 @@ class PyPIDependency:
     def combined(self, other: PyPIDependency) -> PyPIDependency:
         """Return this requirement with the limits and extras of *other* added.
 
-        Two different sources cannot be combined, so they are an error.
+        Two different sources cannot be combined, so they are an error. *origin*
+        names the last table, or none if a workspace table lists the package.
         """
         sources = [source for dep in (self, other) if (source := dep.path or dep.url)]
         if len(set(sources)) > 1:
@@ -512,6 +517,7 @@ class PyPIDependency:
             extras=(*self.extras, *other.extras),
             path=self.path or other.path,
             url=self.url or other.url,
+            origin=self.origin and other.origin,
         )
 
     @staticmethod
@@ -638,6 +644,7 @@ class Feature:
     *requirements* come from standard Python metadata such as
     ``[dependency-groups]``, keyed by :attr:`PyPIDependency.key`. Other tools
     share them, so their limits add to those declared for the workspace.
+    *requires_python* is the ``python`` dependency taken from ``[project]``, if any.
     """
 
     DEFAULT_NAME: ClassVar[str] = "default"
@@ -646,6 +653,7 @@ class Feature:
     conda_dependencies: dict[str, MatchSpec] = field(default_factory=dict)
     pypi_dependencies: dict[str, PyPIDependency] = field(default_factory=dict)
     requirements: dict[str, PyPIDependency] = field(default_factory=dict)
+    requires_python: MatchSpec | None = None
     channels: list[Channel] = field(default_factory=list)
     platforms: list[str] = field(default_factory=list)
     system_requirements: dict[str, str] = field(default_factory=dict)
