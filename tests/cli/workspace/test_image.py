@@ -74,7 +74,6 @@ def test_image_parser_default_base_image() -> None:
 @pytest.mark.parametrize(
     "options",
     [
-        ["--platform", "linux-64", "--load"],
         ["-e", "runtime", "--load"],
         ["-e", "runtime", "--platform", "linux-64"],
         ["-e", "runtime", "--platform", "linux-64", "--load", "--push"],
@@ -82,7 +81,6 @@ def test_image_parser_default_base_image() -> None:
         ["-e", "runtime", "--platform", "linux-64", "--push", "-o", "app.tar"],
     ],
     ids=[
-        "missing-environment",
         "missing-platform",
         "missing-destination",
         "load-and-push",
@@ -181,6 +179,7 @@ def test_image_dispatch_preserves_metadata_and_dry_run(
         "environment": "test",
         "platform": "linux-aarch64",
         "command": ("python", "-m", "myapp", "--json"),
+        "task": None,
         "tags": ("example:latest", "example:v1"),
         **expected_destination,
         "base_image": "example/base:latest",
@@ -214,8 +213,12 @@ def test_image_parser_accepts_environment_spellings(option: str) -> None:
     assert args.environment == "runtime"
 
 
-@pytest.mark.parametrize("command", [[], ["--"]], ids=["omitted", "separator-only"])
-def test_image_missing_command_fails_before_preparing(
+@pytest.mark.parametrize(
+    "command",
+    [["-e", "runtime"], ["-e", "runtime", "--"], ["--", "app"]],
+    ids=["no-command", "separator-only", "no-environment"],
+)
+def test_image_requires_a_task_or_an_environment_and_command(
     recorded_image: tuple[
         list[tuple[WorkspaceConfig, WorkspaceContext, dict[str, object]]],
         list[str],
@@ -223,8 +226,33 @@ def test_image_missing_command_fails_before_preparing(
     command: list[str],
 ) -> None:
     args = generate_workspace_parser().parse_args(
-        ["image", "-e", "runtime", "--platform", "linux-64", "--load", *command]
+        ["image", "--platform", "linux-64", "--load", *command]
     )
-    with pytest.raises(CondaWorkspacesError, match="No image command specified"):
+    with pytest.raises(CondaWorkspacesError, match="--task, or an environment"):
         execute_image(args)
     assert recorded_image == ([], [])
+
+
+@pytest.mark.parametrize("environment", [None, "test"], ids=["default", "override"])
+def test_image_passes_the_task_on(
+    pixi_workspace: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    recorded_image: tuple[
+        list[tuple[WorkspaceConfig, WorkspaceContext, dict[str, object]]],
+        list[str],
+    ],
+    environment: str | None,
+) -> None:
+    monkeypatch.chdir(pixi_workspace)
+    override = ["-e", environment] if environment else []
+    args = generate_workspace_parser().parse_args(
+        ["image", "--task", "check", *override, "--platform", "linux-64", "--load"]
+    )
+
+    assert execute_image(args) == 0
+    options = recorded_image[0][0][2]
+    assert (options["task"], options["environment"], options["command"]) == (
+        "check",
+        environment,
+        (),
+    )

@@ -817,8 +817,16 @@ def configure_workspace_parser(parser: argparse.ArgumentParser) -> None:
         "-e",
         "--environment",
         "--env",  # An abbreviation that --env-var would make ambiguous
-        required=True,
-        help="Workspace environment to include in the image.",
+        default=None,
+        help=(
+            "Workspace environment for the command or task."
+            " Required for commands. Tasks use their own by default."
+        ),
+    )
+    image_parser.add_argument(
+        "--task",
+        default=None,
+        help="Start the image with this task from the manifest instead of a command.",
     )
     image_parser.add_argument(
         "--platform",

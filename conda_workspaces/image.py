@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 from conda.base.context import context as conda_context
 from conda.models.match_spec import MatchSpec
 from conda.models.records import PackageRecord
+from conda.models.version import VersionOrder
 
 from .archive import (
     WorkspaceArchive,
@@ -30,13 +31,19 @@ from .exceptions import (
     LockfileNotFoundError,
     LockfileStaleError,
 )
+from .graph import (
+    check_tasks_available,
+    resolve_execution_order,
+    select_task_environments,
+)
 from .lockfile import (
     MAX_LOCKFILE_BYTES,
     CondaLockLoader,
     load_lockfile_data,
     lockfile_path,
 )
-from .models import ArchiveConfig, LockfileStatus
+from .manifests import detect_and_parse_tasks
+from .models import ArchiveConfig, Environment, LockfileStatus
 from .paths import (
     atomic_binary_writer,
     has_absolute_path_syntax,
@@ -51,6 +58,7 @@ if TYPE_CHECKING:
 
     from .context import WorkspaceContext
     from .models import WorkspaceConfig
+    from .resolver import ResolvedEnvironment
 
 DEFAULT_BASE_IMAGE: Final = "debian:bookworm-slim"
 BOOTSTRAP_IMAGE: Final = "quay.io/condaforge/miniforge3:26.7.2-0"
@@ -68,6 +76,155 @@ RESERVED_PREFIXES: Final = ("BASH_", "CONDA_", "_CONDA_", "_CE_")
 
 
 @dataclass
+class ImageEnvironment:
+    """A workspace environment that an image installs."""
+
+    config: WorkspaceConfig
+    resolved: ResolvedEnvironment
+    platform: str
+    prefix: str
+
+    @classmethod
+    def resolve(
+        cls, config: WorkspaceConfig, ctx: WorkspaceContext, name: str, platform: str
+    ) -> ImageEnvironment:
+        """Validate the environment's platform, dependencies and installed path."""
+        resolved = resolve_environment(config, name, platform)
+        platform = config.resolve_platform_name(
+            platform, resolved.platforms or [platform]
+        )
+        subdir = config.platform_subdir(platform)
+        if subdir not in OCI_PLATFORMS:
+            raise CondaWorkspacesError(
+                "Images currently support linux-64 and linux-aarch64."
+            )
+        for package, dependency in resolved.pypi_dependencies.items():
+            if dependency.path is not None:
+                raise CondaWorkspacesError(
+                    f"Image dependency '{package}' requires a local Python package "
+                    "build, which workspace images do not support yet.",
+                    hints=[
+                        (
+                            "Run the copied application source directly, or lock a "
+                            "prebuilt conda package instead."
+                        )
+                    ],
+                )
+            if dependency.git or dependency.url:
+                raise CondaWorkspacesError(
+                    f"Image dependency '{package}' uses an unsupported "
+                    "Git or URL source."
+                )
+        prefix = str(
+            PurePosixPath("/workspaces")
+            / str(config.name)
+            / ctx.env_prefix(name).relative_to(ctx.root).as_posix()
+        )
+        if any(char in prefix for char in "$':\r\n"):
+            raise CondaWorkspacesError(
+                "Image environment paths cannot contain dollar signs, apostrophes, "
+                "colons or line breaks. They have a special meaning in PATH, conda "
+                "activation or Dockerfiles."
+            )
+        return cls(config, resolved, platform, prefix)
+
+    @property
+    def name(self) -> str:
+        return self.resolved.name
+
+    @property
+    def cuda(self) -> str | None:
+        """The CUDA version to build for. ``check_lock`` makes sure it is a number."""
+        return self.resolved.system_requirement_version("cuda")
+
+    def check_lock(self, loader: CondaLockLoader) -> None:
+        """Raise unless the lockfile has everything needed to install this."""
+        manifest, lock = self.config.manifest_path, loader.path
+        # The build checks system versions inside the image, not on this machine.
+        current = loader.check_targets(
+            self.config,
+            [(self.name, self.platform)],
+            match_budget_scope="target",
+            virtual_packages=False,
+        )
+        if current.status != LockfileStatus.UP_TO_DATE:
+            raise LockfileStaleError(manifest, lock, reason=current.reason)
+        subdir = self.config.platform_subdir(self.platform)
+        specs = loader.explicit_package_specs_for(
+            self.platform, self.name, package_platform=subdir
+        )
+        records = loader.package_records_for(
+            self.name, self.platform, package_platform=subdir
+        )
+        if any(urlsplit(spec).scheme not in {"https", "http"} for spec in specs):
+            raise CondaWorkspacesError(
+                "Image lockfiles require HTTP or HTTPS package sources. "
+                "Local package channels are not available inside the builder."
+            )
+
+        cuda = self.cuda
+        requirements = [
+            *(MatchSpec(spec) for record in records for spec in record.depends),
+            *self.resolved.conda_dependencies.values(),
+            *self.resolved.system_requirement_specs(),
+        ]
+        optional = [MatchSpec(spec) for record in records for spec in record.constrains]
+        # Conda accepts more than numbers, even text that adds Dockerfile lines.
+        if not re.fullmatch(r"[0-9]+(\.[0-9]+)*", cuda or "") and (
+            cuda or any(spec.name == "__cuda" for spec in requirements)
+        ):
+            raise CondaWorkspacesError(
+                f"Environment '{self.name}' needs CUDA, but the manifest does "
+                "not declare an exact CUDA version to build the image for.",
+                hints=[
+                    (
+                        'Set a version such as cuda = "12.4" on the platform\'s '
+                        "entry or in [system-requirements]. If the environment "
+                        "doesn't use the default feature, set it in "
+                        "[feature.<name>.system-requirements]."
+                    )
+                ],
+            )
+        if cuda:
+            with conda_context._override("_subdir", subdir):
+                declared = PackageRecord.virtual_package("__cuda", cuda)
+            for spec in (*requirements, *optional):
+                if spec.name == "__cuda" and not spec.match(declared):
+                    raise LockfileStaleError(
+                        manifest,
+                        lock,
+                        reason=f"{spec} does not match declared CUDA {cuda}",
+                    )
+
+    def activation_scripts(self, root: Path) -> set[Path]:
+        """Return the activation scripts, which the image has to contain."""
+        required = set()
+        script_names = set()
+        for script in self.resolved.activation_scripts:
+            if has_absolute_path_syntax(script) or script.startswith("~"):
+                raise CondaWorkspacesError(
+                    "Image activation scripts must use workspace-relative paths."
+                )
+            path = root / script
+            if (
+                not path.resolve().is_relative_to(root.resolve())
+                or path.is_symlink()
+                or not path.is_file()
+            ):
+                raise CondaWorkspacesError(
+                    "Image activation scripts must be regular files "
+                    "inside the workspace."
+                )
+            if path.name in script_names:
+                raise CondaWorkspacesError(
+                    "Image activation scripts must have distinct filenames."
+                )
+            script_names.add(path.name)
+            required.add(path)
+        return required
+
+
+@dataclass
 class WorkspaceImage:
     """A validated image recipe and its selected source files.
 
@@ -76,8 +233,7 @@ class WorkspaceImage:
     """
 
     config: WorkspaceConfig
-    environment: str
-    platform: str
+    environments: list[ImageEnvironment]
     oci_platform: str
     command: tuple[str, ...]
     tags: tuple[str, ...]
@@ -89,10 +245,10 @@ class WorkspaceImage:
     files: list[Path]
     input_hashes: dict[str, str]
     workspace: str
-    prefix: str
     install_inputs: list[str]
     env_vars: dict[str, str]
-    cuda: str | None
+    task: str | None
+    task_environment: str | None
 
     @classmethod
     def prepare(
@@ -100,9 +256,10 @@ class WorkspaceImage:
         config: WorkspaceConfig,
         ctx: WorkspaceContext,
         *,
-        environment: str,
+        environment: str | None,
         platform: str,
-        command: tuple[str, ...],
+        command: tuple[str, ...] = (),
+        task: str | None = None,
         tags: tuple[str, ...] = (),
         output: Path | None = None,
         load: bool = False,
@@ -112,7 +269,9 @@ class WorkspaceImage:
         env_vars: tuple[str, ...] = (),
     ) -> WorkspaceImage:
         """Validate the lock, source selection, target, and output without building."""
-        if not command or any("\0" in arg for arg in command):
+        if task and command:
+            raise CondaWorkspacesError("Provide either --task or a command, not both.")
+        if not task and (not command or any("\0" in arg for arg in command)):
             raise CondaWorkspacesError("Provide an application command after --.")
         if sum((output is not None, load, push)) != 1:
             raise CondaWorkspacesError(
@@ -142,47 +301,20 @@ class WorkspaceImage:
             )
         workspace = str(PurePosixPath("/workspaces") / config.name)
 
-        resolved = resolve_environment(config, environment, platform)
-        platform = config.resolve_platform_name(
-            platform, resolved.platforms or [platform]
+        names = (
+            cls.select_environments(config, task, environment, platform)
+            if task
+            else [environment or Environment.DEFAULT_NAME]
         )
-        subdir = config.platform_subdir(platform)
-        if subdir not in OCI_PLATFORMS:
-            raise CondaWorkspacesError(
-                "Images currently support linux-64 and linux-aarch64."
-            )
-        for name, dependency in resolved.pypi_dependencies.items():
-            if dependency.path is not None:
-                raise CondaWorkspacesError(
-                    f"Image dependency '{name}' requires a local Python package "
-                    "build, which workspace images do not support yet.",
-                    hints=[
-                        (
-                            "Run the copied application source directly, or lock a "
-                            "prebuilt conda package instead."
-                        )
-                    ],
-                )
-            if dependency.git or dependency.url:
-                raise CondaWorkspacesError(
-                    f"Image dependency '{name}' uses an unsupported Git or URL source."
-                )
+        environments = [
+            ImageEnvironment.resolve(config, ctx, name, platform) for name in names
+        ]
         root = ctx.root
         envs_directory = ctx.envs_dir
-        prefix = str(
-            PurePosixPath(workspace)
-            / ctx.env_prefix(environment).relative_to(root).as_posix()
-        )
-        if any(char in prefix for char in "$':\r\n"):
-            raise CondaWorkspacesError(
-                "Image environment paths cannot contain dollar signs, apostrophes, "
-                "colons or line breaks. They have a special meaning in PATH, conda "
-                "activation or Dockerfiles."
-            )
         manifest = Path(config.manifest_path)
         lock = lockfile_path(ctx)
         if not lock.exists():
-            raise LockfileNotFoundError(environment, lock)
+            raise LockfileNotFoundError(names[0], lock)
         try:
             lock_bytes = read_regular_file_bytes(
                 lock, maximum_bytes=MAX_LOCKFILE_BYTES, label="workspace lockfile"
@@ -193,62 +325,8 @@ class WorkspaceImage:
                 lock_bytes.decode("utf-8"),
             )
             loader = CondaLockLoader(lock, data=data)
-            # The build checks system versions inside the image, not on this machine.
-            current = loader.check_targets(
-                config,
-                [(environment, platform)],
-                match_budget_scope="target",
-                virtual_packages=False,
-            )
-            if current.status != LockfileStatus.UP_TO_DATE:
-                raise LockfileStaleError(manifest, lock, reason=current.reason)
-            specs = loader.explicit_package_specs_for(
-                platform, environment, package_platform=subdir
-            )
-            records = loader.package_records_for(
-                environment, platform, package_platform=subdir
-            )
-            if any(urlsplit(spec).scheme not in {"https", "http"} for spec in specs):
-                raise CondaWorkspacesError(
-                    "Image lockfiles require HTTP or HTTPS package sources. "
-                    "Local package channels are not available inside the builder."
-                )
-
-            cuda = resolved.system_requirement_version("cuda")
-            requirements = [
-                *(MatchSpec(spec) for record in records for spec in record.depends),
-                *resolved.conda_dependencies.values(),
-                *resolved.system_requirement_specs(),
-            ]
-            optional = [
-                MatchSpec(spec) for record in records for spec in record.constrains
-            ]
-            # Conda accepts more than numbers, even text that adds Dockerfile lines.
-            if not re.fullmatch(r"[0-9]+(\.[0-9]+)*", cuda or "") and (
-                cuda or any(spec.name == "__cuda" for spec in requirements)
-            ):
-                raise CondaWorkspacesError(
-                    f"Environment '{environment}' needs CUDA, but the manifest does "
-                    "not declare an exact CUDA version to build the image for.",
-                    hints=[
-                        (
-                            'Set a version such as cuda = "12.4" on the platform\'s '
-                            "entry or in [system-requirements]. If the environment "
-                            "doesn't use the default feature, set it in "
-                            "[feature.<name>.system-requirements]."
-                        )
-                    ],
-                )
-            if cuda:
-                with conda_context._override("_subdir", subdir):
-                    declared = PackageRecord.virtual_package("__cuda", cuda)
-                for spec in (*requirements, *optional):
-                    if spec.name == "__cuda" and not spec.match(declared):
-                        raise LockfileStaleError(
-                            manifest,
-                            lock,
-                            reason=f"{spec} does not match declared CUDA {cuda}",
-                        )
+            for target in environments:
+                target.check_lock(loader)
         except (ValueError, OSError) as exc:
             raise CondaWorkspacesError(f"Cannot build from conda.lock: {exc}") from exc
 
@@ -259,29 +337,9 @@ class WorkspaceImage:
             envs_dir=envs_directory,
         )
         selected = set(files)
-        required = {manifest, lock}
-        script_names = set()
-        for script in resolved.activation_scripts:
-            if has_absolute_path_syntax(script) or script.startswith("~"):
-                raise CondaWorkspacesError(
-                    "Image activation scripts must use workspace-relative paths."
-                )
-            path = root / script
-            if (
-                not path.resolve().is_relative_to(root.resolve())
-                or path.is_symlink()
-                or not path.is_file()
-            ):
-                raise CondaWorkspacesError(
-                    "Image activation scripts must be regular files "
-                    "inside the workspace."
-                )
-            if path.name in script_names:
-                raise CondaWorkspacesError(
-                    "Image activation scripts must have distinct filenames."
-                )
-            script_names.add(path.name)
-            required.add(path)
+        required = {manifest, lock}.union(
+            *(target.activation_scripts(root) for target in environments)
+        )
         if not required.issubset(selected):
             raise CondaWorkspacesError(
                 "Archive filters exclude the manifest, lockfile, "
@@ -320,9 +378,8 @@ class WorkspaceImage:
         }
         return cls(
             config,
-            environment,
-            platform,
-            OCI_PLATFORMS[subdir],
+            environments,
+            OCI_PLATFORMS[config.platform_subdir(environments[0].platform)],
             command,
             tags,
             output,
@@ -333,11 +390,49 @@ class WorkspaceImage:
             files,
             hashes,
             workspace,
-            prefix,
             sorted(path.relative_to(root).as_posix() for path in required),
             defaults,
-            cuda,
+            task,
+            environment if task else None,
         )
+
+    @staticmethod
+    def select_environments(
+        config: WorkspaceConfig, task: str, environment: str | None, platform: str
+    ) -> list[str]:
+        """Return the environments that *task* and its dependencies run in.
+
+        The first one is where *task* starts. ``conda task run`` has to come to the
+        same result in the image, so this uses the same rules.
+        """
+        _, tasks, user_only = detect_and_parse_tasks(Path(config.manifest_path))
+        subdir = config.platform_subdir(config.resolve_platform_name(platform))
+        platform = resolve_environment(
+            config, environment or Environment.DEFAULT_NAME
+        ).resolve_platform_name(subdir)
+        tasks = {
+            name: candidate.resolve_for_platform(subdir, platform)
+            for name, candidate in tasks.items()
+        }
+        order = resolve_execution_order(task, tasks)
+        check_tasks_available(order, tasks, subdir)
+        root = Path(config.root).resolve()
+        for name in order:
+            if name in user_only:
+                raise CondaWorkspacesError(
+                    f"Task '{name}' is not in the workspace manifest.",
+                    hints=["Images can't run tasks from your user task file."],
+                )
+            if not (root / (tasks[name].cwd or ".")).resolve().is_relative_to(root):
+                raise CondaWorkspacesError(
+                    f"Task '{name}' runs in a directory outside the workspace, "
+                    "which the image doesn't contain."
+                )
+        start = (
+            environment or tasks[task].default_environment or Environment.DEFAULT_NAME
+        )
+        selected = select_task_environments(task, tasks, order, override=environment)
+        return list(dict.fromkeys([start, *selected.values()]))
 
     @staticmethod
     def parse_env_vars(assignments: tuple[str, ...]) -> dict[str, str]:
@@ -363,6 +458,17 @@ class WorkspaceImage:
         return env_vars
 
     @property
+    def prefix(self) -> str:
+        """The environment in which the command or task starts."""
+        return self.environments[0].prefix
+
+    @property
+    def cuda(self) -> str | None:
+        """The CUDA version that the host needs to support every environment."""
+        versions = [target.cuda for target in self.environments if target.cuda]
+        return max(versions, key=VersionOrder, default=None)
+
+    @property
     def entrypoint(self) -> str:
         """Keep activation alongside its workspace when images are combined."""
         return str(PurePosixPath(self.workspace) / ".conda/bin/workspace-entrypoint")
@@ -382,24 +488,34 @@ class WorkspaceImage:
         manifest = (
             Path(self.config.manifest_path).relative_to(self.config.root).as_posix()
         )
-        install = [
-            "/opt/conda/bin/python",
-            "-m",
-            "conda",
-            "workspace",
-            "--file",
-            str(PurePosixPath(self.workspace) / manifest),
-            "install",
-            # --locked would check every environment against one CUDA version.
-            "--frozen",
-            "--yes",
-            "--environment",
-            self.environment,
-            "--platform",
-            self.platform,
-            "--prefix",
-            self.prefix,
-        ]
+        manifest = str(PurePosixPath(self.workspace) / manifest)
+        installs = []
+        for target in self.environments:
+            install = [
+                "/opt/conda/bin/python",
+                "-m",
+                "conda",
+                "workspace",
+                "--file",
+                manifest,
+                "install",
+                # --locked would check every environment against one CUDA version.
+                "--frozen",
+                "--yes",
+                "--environment",
+                target.name,
+                "--platform",
+                target.platform,
+                "--prefix",
+                target.prefix,
+            ]
+            if self.cuda:
+                # The builder may have no GPU. Conda still checks everything else.
+                installs.append(f'ENV CONDA_OVERRIDE_CUDA="{target.cuda or ""}"')
+            installs += [
+                "RUN " + json.dumps([*install, "--download-only"]),
+                "RUN --network=none " + json.dumps(install),
+            ]
         bootstrap = [
             "/opt/conda/bin/conda",
             "install",
@@ -409,15 +525,59 @@ class WorkspaceImage:
             "conda-forge",
             *BUILD_TOOLS,
         ]
-        runtime_path = (
-            f"{self.prefix}/bin:{PurePosixPath(self.entrypoint).parent}".replace(
-                "\\", "\\\\"
-            ).replace('"', '\\"')
-        )
+        if self.task:
+            # Released builds of conda-workspaces can be older than this one.
+            prepare = [
+                "/opt/conda/bin/python",
+                "-c",
+                (
+                    "import shutil, sysconfig; "
+                    "target = sysconfig.get_path('purelib') + '/conda_workspaces'; "
+                    "shutil.rmtree(target); "
+                    "shutil.copytree('/build/conda_workspaces', target)"
+                ),
+            ]
+            runtime = [
+                'COPY --from=build ["/opt/conda", "/opt/conda"]',
+                # The user of the container may have no writable home directory.
+                "ENV XDG_CACHE_HOME=/tmp/.cache",
+            ]
+            entrypoint = [
+                "/opt/conda/bin/conda",
+                "task",
+                "--file",
+                manifest,
+                "run",
+                *(["-e", self.task_environment] if self.task_environment else []),
+                self.task,
+                "--",
+            ]
+        else:
+            prepare = [
+                "/opt/conda/bin/python",
+                "-m",
+                "conda_workspaces.image_entrypoint",
+                self.prefix,
+                "/build/entrypoint.sh",
+                *self.env_vars,
+            ]
+            runtime_path = (
+                f"{self.prefix}/bin:{PurePosixPath(self.entrypoint).parent}".replace(
+                    "\\", "\\\\"
+                ).replace('"', '\\"')
+            )
+            runtime = [
+                "COPY --from=build --chmod=0755 "
+                + json.dumps(["/build/entrypoint.sh", self.entrypoint]),
+                f'ENV PATH="{runtime_path}:$PATH"',
+            ]
+            entrypoint = [self.entrypoint]
         return "\n".join(
             [
                 "# syntax=docker/dockerfile:1",
                 f"FROM {BOOTSTRAP_IMAGE} AS bootstrap",
+                # Downloads would otherwise end up in the image with conda.
+                "ENV CONDA_PKGS_DIRS=/pkgs",
                 "RUN " + json.dumps(bootstrap),
                 f"FROM {self.base_image} AS sources",
                 "USER 0",
@@ -427,13 +587,14 @@ class WorkspaceImage:
                         "/bin/bash",
                         "-ec",
                         (
-                            'if [[ -e "$1" || -L "$1" ]]; then '
-                            'echo "Base image already contains $1. '
-                            'Choose a base without an installed workspace." >&2; '
-                            "exit 1; fi"
+                            'for path; do if [[ -e "$path" || -L "$path" ]]; then '
+                            'echo "Base image already contains $path. '
+                            'Choose a base image without it." >&2; '
+                            "exit 1; fi; done"
                         ),
                         "--",
                         self.workspace,
+                        *(["/opt/conda"] if self.task else []),
                     ]
                 ),
                 f'WORKDIR "{self.workspace}"',
@@ -447,31 +608,14 @@ class WorkspaceImage:
                     for path in self.install_inputs
                 ),
                 "COPY tools /build",
-                "ENV PYTHONPATH=/build",
-                # The builder may have no GPU. Conda still checks everything else.
-                *([f'ENV CONDA_OVERRIDE_CUDA="{self.cuda}"'] if self.cuda else []),
+                "ENV PYTHONPATH=/build CONDA_PKGS_DIRS=/pkgs",
                 'WORKDIR "/build"',
-                "RUN " + json.dumps([*install, "--download-only"]),
-                "RUN --network=none " + json.dumps(install),
-                "RUN --network=none "
-                + json.dumps(
-                    [
-                        "/opt/conda/bin/python",
-                        "-m",
-                        "conda_workspaces.image_entrypoint",
-                        self.prefix,
-                        "/build/entrypoint.sh",
-                        *self.env_vars,
-                    ]
-                ),
+                *installs,
+                "RUN --network=none " + json.dumps(prepare),
                 f"FROM {self.base_image}",
-                self.copy("build", self.prefix),
+                *(self.copy("build", target.prefix) for target in self.environments),
                 self.copy("sources", self.workspace),
-                (
-                    "COPY --from=build --chmod=0755 "
-                    + json.dumps(["/build/entrypoint.sh", self.entrypoint])
-                ),
-                f'ENV PATH="{runtime_path}:$PATH"',
+                *runtime,
                 # NVIDIA's runtime hook compares this with the host's driver.
                 *(
                     [f'ENV NVIDIA_REQUIRE_CUDA="cuda>={self.cuda}"']
@@ -484,7 +628,7 @@ class WorkspaceImage:
                     for escaped in [re.sub(r'([\\$"])', r"\\\1", value)]
                 ),
                 f'WORKDIR "{self.workspace}"',
-                "ENTRYPOINT " + json.dumps([self.entrypoint]),
+                "ENTRYPOINT " + json.dumps(entrypoint),
                 "CMD " + json.dumps(list(self.command)),
                 "",
             ]
@@ -494,10 +638,14 @@ class WorkspaceImage:
         """Describe the selected workspace, platform, and image destination."""
         return {
             "success": True,
-            "environment": self.environment,
+            "environment": self.environments[0].name,
+            "environments": {
+                target.name: target.prefix for target in self.environments
+            },
+            "task": self.task,
             "workspace": self.workspace,
             "prefix": self.prefix,
-            "platform": self.platform,
+            "platform": self.environments[0].platform,
             "oci_platform": self.oci_platform,
             "tags": list(self.tags),
             "output": str(self.output) if self.output is not None else None,
