@@ -23,6 +23,7 @@ from conda.base.context import context as conda_context
 from conda.common.serialize.yaml import dump as yaml_dump
 from conda.common.serialize.yaml import load as yaml_load
 from conda.core.prefix_data import PrefixData
+from conda.exceptions import PackagesNotFoundError, UnavailableInvalidChannel
 from conda.history import History
 from conda.models.channel import Channel as CondaChannel
 from conda.models.environment import EnvironmentConfig
@@ -3576,11 +3577,9 @@ def test_generate_lockfile_skip_unsolvable_partial(
     assert "python-default-osx-arm64.conda" not in content
 
 
-def test_generate_lockfile_skips_platform_with_missing_package(
-    tmp_path: Path,
-    workspace_ctx_factory: Callable[..., WorkspaceContext],
-) -> None:
-    """A package that one platform doesn't have counts as unsolvable there."""
+@pytest.fixture
+def partly_available(tmp_path: Path) -> ResolvedEnvironment:
+    """An environment with a package that its ``gpu`` platform doesn't have."""
     package = {
         "name": "example",
         "version": "1.0",
@@ -3599,26 +3598,59 @@ def test_generate_lockfile_skips_platform_with_missing_package(
         (tmp_path / "channel" / subdir / "repodata.json").write_text(
             json.dumps({"info": {"subdir": subdir}, "packages.conda": packages})
         )
-    ctx = workspace_ctx_factory()
-    resolved = ResolvedEnvironment(
+    return ResolvedEnvironment(
         name="default",
-        platforms=["linux-64", "osx-arm64"],
+        platforms=["gpu", "osx-arm64"],
+        platform_subdirs={"gpu": "linux-64"},
         channels=[Channel((tmp_path / "channel").as_uri())],
         conda_dependencies={"example": MatchSpec("example")},
     )
-    skipped: list[str] = []
 
-    with pytest.raises(SolveError, match="(?s)platform 'linux-64'.*example"):
-        generate_lockfile(ctx, {"default": resolved})
+
+def test_generate_lockfile_skips_platform_with_missing_package(
+    workspace_ctx_factory: Callable[..., WorkspaceContext],
+    partly_available: ResolvedEnvironment,
+) -> None:
+    """A package that one platform doesn't have counts as unsolvable there."""
+    ctx = workspace_ctx_factory()
+    skipped: list[tuple[str, str | None]] = []
+
+    with pytest.raises(SolveError, match="(?s)platform 'gpu'.*example"):
+        generate_lockfile(ctx, {"default": partly_available})
     path = generate_lockfile(
         ctx,
-        {"default": resolved},
+        {"default": partly_available},
         skip_unsolvable=True,
-        on_skip=lambda env, platform, exc: skipped.append(platform),
+        on_skip=lambda env, platform, exc: skipped.append((platform, exc.platform)),
     )
 
-    assert skipped == ["linux-64"]
+    assert skipped == [("gpu", "gpu")]
     assert "osx-arm64/example-1.0-0.conda" in path.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("channel", "offline", "error"),
+    [
+        ("missing", False, UnavailableInvalidChannel),
+        ("channel", True, PackagesNotFoundError),
+    ],
+    ids=["missing-channel", "offline"],
+)
+def test_generate_lockfile_skip_unsolvable_still_aborts(
+    tmp_path: Path,
+    workspace_ctx_factory: Callable[..., WorkspaceContext],
+    partly_available: ResolvedEnvironment,
+    channel: str,
+    offline: bool,
+    error: type[Exception],
+) -> None:
+    """Errors that don't prove that a platform is unsolvable aren't skipped."""
+    ctx = workspace_ctx_factory()
+    partly_available.channels = [Channel((tmp_path / channel).as_uri())]
+
+    with conda_context._override("offline", offline), pytest.raises(error):
+        generate_lockfile(ctx, {"default": partly_available}, skip_unsolvable=True)
+    assert not lockfile_path(ctx).exists()
 
 
 def test_generate_lockfile_skip_unsolvable_all_fail(

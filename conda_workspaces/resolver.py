@@ -380,6 +380,9 @@ class ResolvedEnvironment:
                     )
                 return list(solver.solve_final_state(prune=True))
             except (PackagesNotFoundError, UnsatisfiableError, SystemExit) as exc:
+                # Offline, the package may only be missing from the cache.
+                if conda_context.offline and isinstance(exc, PackagesNotFoundError):
+                    raise
                 raise SolveError(
                     self.name,
                     redact_url_text(str(exc)),

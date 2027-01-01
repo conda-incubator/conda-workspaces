@@ -540,4 +540,4 @@ def test_lock_progress_does_not_emit_terminal_controls(
     assert "\x1b[2J" not in output
     assert "\x1b]8;;https://example.invalid" not in output
     assert r"\x1b[2J" in output
-    assert "\nnext line" in output
+    assert "\n  next line" in output

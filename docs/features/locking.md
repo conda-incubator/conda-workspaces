@@ -64,7 +64,8 @@ the remaining pairs, emitting a yellow `Skipping ...` line for each
 one that failed. If *every* pair fails, the command still raises
 with an aggregated summary rather than writing an empty lockfile.
 Non-solver errors such as a missing channel or invalid manifest always
-abort regardless of the flag.
+abort regardless of the flag. So does a missing package when conda is
+offline, because it may only be missing from the cache.
 
 The lockfile contains all environments and their resolved packages:
 

@@ -141,11 +141,12 @@ def execute_lock(args: argparse.Namespace, *, console: Console | None = None) ->
         )
 
     def _on_skip(env: str, platform: str, exc: SolveError) -> None:
+        reason = status.escape_for_console(exc.reason.rstrip(), preserve_newlines=True)
         console.print(
             "[bold yellow]Skipping[/bold yellow] "
             f"[bold]{status.escape_for_console(env)}[/bold] on "
             f"[bold]{status.escape_for_console(platform)}[/bold][dim]:[/dim] "
-            f"{status.escape_for_console(exc.reason, preserve_newlines=True)}"
+            + reason.replace("\n", "\n  ")
         )
 
     updating_label = output_path.name if output_path is not None else "conda.lock"
