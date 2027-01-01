@@ -20,6 +20,30 @@ value on stdout. Successful `add`, `update`, `remove`, `platform add`,
 {"success": true}
 ```
 
+With `--dry-run`, `lock` also returns the package changes it would make to
+the lockfile, one entry per environment, platform and package:
+
+```json
+{
+  "success": true,
+  "up_to_date": false,
+  "changes": [
+    {
+      "environment": "default",
+      "platform": "linux-64",
+      "name": "tzdata",
+      "old": {"version": "2026d", "build": "h5d301ff_0", "channel": "conda-forge"},
+      "new": {"version": "2026e", "build": "h5d301ff_0", "channel": "conda-forge"}
+    }
+  ]
+}
+```
+
+`old` is `null` for an added package and `new` is `null` for a removed one.
+`changes` only covers packages, so it is also empty if just a channel list or a
+hash would change. `up_to_date` is `true` only if the whole lockfile would stay
+the same, apart from formatting and the order of its entries. With `--output`, the comparison is with the file at that path.
+
 Query and export commands return command-specific data. `quickstart`
 returns its workspace, environment, manifest, added specs, and shell
 state. `init`, `activate`, `run`, and `shell` tolerate a global

@@ -2515,8 +2515,9 @@ def generate_lockfile(
     to emit per-platform fragments that a coordinator job later combines
     with :func:`merge_lockfiles`. When *dry_run* is true, solving and
     serialization still run without creating or changing the output.
-    *publish_lockfile* can serialize canonical publication with another
-    workspace state file after every solve succeeds.
+    *publish_lockfile* receives the rendered content instead of it being
+    written, also in a dry run. It can serialize canonical publication with
+    another workspace state file after every solve succeeds.
     """
     path = output_path if output_path is not None else lockfile_path(ctx)
     validate_lockfile_output(ctx, path)
@@ -2531,10 +2532,10 @@ def generate_lockfile(
         on_skip=on_skip,
         dry_run=dry_run,
     )
-    if dry_run:
-        return path
     if publish_lockfile is not None:
         publish_lockfile(content)
+        return path
+    if dry_run:
         return path
     return write_lockfile(
         ctx,
@@ -2560,6 +2561,53 @@ def write_lockfile(
         expected_generation = regular_file_generation(path)
     atomic_write_text(path, content, expected_generation=expected_generation)
     return path
+
+
+def lockfile_changes(path: Path, content: str) -> list[dict[str, Any]] | None:
+    """Compare rendered lockfile *content* with the lockfile at *path*.
+
+    Each change names an environment, platform and package with its old and
+    new version, build and channel. ``old`` is ``None`` for an added package
+    and ``new`` for a removed one. Returns ``None`` if nothing in the lockfile
+    would change, and an empty list if only other metadata would.
+    """
+
+    def packages(data: dict[str, Any]) -> dict[tuple[str, str, str], dict[str, str]]:
+        loader = CondaLockLoader(path, data=data)
+        return {
+            (name, platform, record.name): {
+                "version": record.version,
+                "build": record.build,
+                "channel": ungrouped_channel_name(record.channel),
+            }
+            for name in loader.available_environments
+            for platform in loader.platforms_for(name)
+            for record in loader.package_records_for(name, platform)
+        }
+
+    new_data = load_lockfile_data(content)
+    old: dict[tuple[str, str, str], dict[str, str]] = {}
+    if path.is_file():
+        try:
+            old_data = load_lockfile_path(path)
+            if document_values_equal(old_data, new_data):
+                return None
+            old = packages(old_data)
+        except (OSError, ValueError):
+            # A real run replaces a lockfile it cannot read, so nothing is kept.
+            pass
+    new = packages(new_data)
+    return [
+        {
+            "environment": key[0],
+            "platform": key[1],
+            "name": key[2],
+            "old": old.get(key),
+            "new": new.get(key),
+        }
+        for key in sorted(old.keys() | new.keys())
+        if old.get(key) != new.get(key)
+    ]
 
 
 def merge_lockfiles(
@@ -2610,8 +2658,9 @@ def merge_lockfiles(
 
     When *dry_run* is true, every fragment is validated and the merged
     data is serialized, but the canonical lockfile remains unchanged.
-    *publish_lockfile* can serialize the canonical write with another
-    workspace state file.
+    *publish_lockfile* receives the merged content instead of it being
+    written, also in a dry run. It can serialize the canonical write with
+    another workspace state file.
 
     Returns the path to the merged lockfile.
     """
@@ -2939,11 +2988,9 @@ def merge_lockfiles(
         )
     except ValueError as exc:
         raise LockfileMergeError(str(exc)) from exc
-    if dry_run:
-        return out_path
     if publish_lockfile is not None:
         publish_lockfile(content)
-    else:
+    elif not dry_run:
         atomic_write_text(
             out_path,
             content,

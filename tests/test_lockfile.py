@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 import os
 from copy import deepcopy
 from pathlib import Path
@@ -60,6 +61,7 @@ from conda_workspaces.lockfile import (
     install_from_lockfile,
     load_lockfile_data,
     load_lockfile_path,
+    lockfile_changes,
     lockfile_path,
     merge_lockfiles,
     render_lockfile,
@@ -5382,12 +5384,53 @@ def test_merge_lockfiles_dry_run_preserves_output(
     ]
     target = lockfile_path(ctx)
     target.write_bytes(b"existing lock")
+    content: list[str] = []
     before = snapshot_tree(ctx.root)
 
-    result = merge_lockfiles(fragments, ctx, dry_run=True)
+    result = merge_lockfiles(
+        fragments, ctx, dry_run=True, publish_lockfile=content.append
+    )
 
     assert result == target
     assert snapshot_tree(ctx.root) == before
+    assert list(load_lockfile_data(content[0])["environments"]) == ["default"]
+
+
+def test_lockfile_changes_after_platform_changed_subdir(tmp_path: Path) -> None:
+    """Only the changed platform is reported, with its old package."""
+
+    def content(subdir: str) -> str:
+        base = "https://conda.anaconda.org/conda-forge"
+        packages = {
+            "board": f"{base}/{subdir}/demo-1.0-{subdir.replace('-', '_')}.conda",
+            "osx-arm64": f"{base}/osx-arm64/demo-1.0-0.conda",
+        }
+        data = {
+            "version": 1,
+            "environments": {
+                "default": {
+                    "channels": [{"url": base}],
+                    "packages": {
+                        name: [{"conda": url}] for name, url in packages.items()
+                    },
+                }
+            },
+            "packages": [
+                {"conda": url, "sha256": "a" * 64} for url in packages.values()
+            ],
+        }
+        return json.dumps(data)
+
+    path = tmp_path / LOCKFILE_NAME
+    path.write_text(content("linux-64"), encoding="utf-8")
+
+    changes = lockfile_changes(path, content("linux-aarch64"))
+
+    assert changes is not None
+    assert [
+        (change["platform"], change["old"]["build"], change["new"]["build"])
+        for change in changes
+    ] == [("board", "linux_64", "linux_aarch64")]
 
 
 @pytest.mark.parametrize("dry_run", [False, True], ids=["write", "dry-run"])

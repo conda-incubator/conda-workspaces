@@ -1239,7 +1239,7 @@ def execute_workspace(args: argparse.Namespace) -> int:
             sys.stderr.write(captured.getvalue())
             return result
 
-        render({"success": True})
+        render({"success": True, **getattr(args, "json_result", {})})
         return 0
 
     try:
