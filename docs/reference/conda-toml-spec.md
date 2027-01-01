@@ -124,7 +124,7 @@ A *platform* is either a conda subdir string from the closed enum
 defined in the [JSON schema][schema] under `$defs.platform` (e.g.
 `linux-64`, `osx-arm64`, `win-64`, `noarch`) or a Pixi-compatible
 rich-platform inline table. Rich-platform tables may set
-`platform = "<subdir>"`, an optional workspace-scoped `name`, and
+`subdir = "<subdir>"`, an optional workspace-scoped `name`, and
 virtual package constraints such as `cuda`, `archspec`, `glibc` /
 `libc`, `linux`, `macos` / `osx`, `windows` / `win`, or raw
 `__<virtual-package>` keys.
@@ -133,17 +133,20 @@ virtual package constraints such as `cuda`, `archspec`, `glibc` /
 [workspace]
 platforms = [
   "linux-64",
-  { name = "linux-64-cuda", platform = "linux-64", cuda = "12.0" },
+  { name = "linux-64-cuda", subdir = "linux-64", cuda = "12.0" },
 ]
 ```
 
 When `name` is omitted, conda-workspaces follows Pixi's
 generated-name style, for example
-`{ platform = "linux-64", cuda = "12.0" }` becomes
+`{ subdir = "linux-64", cuda = "12.0" }` becomes
 `linux-64-cuda-12-0`. The declared name is used by feature
 `platforms` restrictions and as the `conda.lock` platform key. The
-backing `platform` subdir is used for conda solves and package URL
+backing `subdir` is used for conda solves and package URL
 validation.
+
+`platform` is a deprecated alias for `subdir`, as in Pixi. An entry that
+sets both keys is invalid, even if their values match.
 
 ### `[workspace.archive]`
 
