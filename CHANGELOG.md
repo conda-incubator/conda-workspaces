@@ -111,8 +111,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 - Accept a lockfile when a dependency is pinned to one of these channels. It was
   reported as out of date right after locking.
 - Refuse `conda workspace lock --merge` when the result doesn't fit the manifest.
-  The merge used to write such a `conda.lock` and report success. It now fails
-  with the reason that `conda workspace info` gives and writes nothing. (#268)
+  The merge used to write such a `conda.lock` and report success. It now checks
+  every platform, fails with the reason and writes nothing. (#268)
 
 ## 0.14.1 — 2026-12-19
 

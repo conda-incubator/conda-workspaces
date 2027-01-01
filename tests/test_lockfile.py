@@ -5327,6 +5327,7 @@ def test_merge_lockfiles_byte_stable_with_single_run(
     single_content = single_path.read_text(encoding="utf-8")
 
     ctx_split = workspace_ctx_factory(env_names=["default", "test"])
+    ctx_split.config.platforms.append("osx-arm64")
     fake_solver_factory()
     resolved_envs_split = resolved_envs_factory(
         default=["linux-64", "osx-arm64"],
@@ -5354,6 +5355,7 @@ def test_merge_lockfiles_dry_run_preserves_output(
     snapshot_tree: SnapshotTree,
 ) -> None:
     ctx = workspace_ctx_factory(env_names=["default"])
+    ctx.config.platforms.append("osx-arm64")
     fake_solver_factory()
     resolved_envs = resolved_envs_factory(default=["linux-64", "osx-arm64"])
     fragments = [
@@ -5377,9 +5379,16 @@ def test_merge_lockfiles_dry_run_preserves_output(
         pytest.param(
             "dependency", "Dependency 'ca-certificates' is required", id="dependency"
         ),
+        pytest.param("other-platform", "for platform 'osx-arm64'", id="other-platform"),
         pytest.param("environment", "'test' is declared", id="environment"),
-        pytest.param("platform", "Platform 'osx-arm64' is declared", id="platform"),
+        pytest.param("platform", "Platform 'win-64' is declared", id="platform"),
         pytest.param("removed", "not declared in the manifest", id="removed"),
+        pytest.param("empty", "'default' is declared", id="empty"),
+        pytest.param(
+            "removed-platform",
+            "Platform 'osx-arm64' is not declared",
+            id="removed-platform",
+        ),
     ],
 )
 def test_merge_lockfiles_rejects_result_that_does_not_fit_manifest(
@@ -5393,27 +5402,84 @@ def test_merge_lockfiles_rejects_result_that_does_not_fit_manifest(
     dry_run: bool,
 ) -> None:
     ctx = workspace_ctx_factory()
+    ctx.config.platforms.append("osx-arm64")
     fake_solver_factory()
-    fragment = write_fragment(
-        ctx, resolved_envs_factory(default=["linux-64"]), "linux-64"
-    )
+    platforms = ["linux-64", "osx-arm64"]
+    resolved_envs = resolved_envs_factory(default=platforms)
+    fragments = [write_fragment(ctx, resolved_envs, platform) for platform in platforms]
+    dependency = {"ca-certificates": MatchSpec("ca-certificates")}
     if change == "dependency":
-        ctx.config.features["default"].conda_dependencies["ca-certificates"] = (
-            MatchSpec("ca-certificates")
+        ctx.config.features["default"].conda_dependencies.update(dependency)
+    elif change == "other-platform":
+        ctx.config.features["default"].target_conda_dependencies["osx-arm64"] = (
+            dependency
         )
     elif change == "environment":
         ctx.config.environments["test"] = Environment(name="test")
     elif change == "platform":
-        ctx.config.platforms.append("osx-arm64")
+        ctx.config.platforms.append("win-64")
+    elif change == "removed-platform":
+        ctx.config.platforms.remove("osx-arm64")
+    elif change == "empty":
+        del fragments[1:]
+        fragments[0].write_text("version: 1\nenvironments: {}\npackages: []\n")
     else:
         ctx.config.environments = {"test": Environment(name="test")}
     lockfile_path(ctx).write_text("existing lock", encoding="utf-8")
     before = snapshot_tree(ctx.root)
 
     with pytest.raises(LockfileMergeError, match=reason):
-        merge_lockfiles([fragment], ctx, dry_run=dry_run)
+        merge_lockfiles(fragments, ctx, dry_run=dry_run)
 
     assert snapshot_tree(ctx.root) == before
+
+
+def test_merge_lockfiles_limits_apply_per_platform(
+    workspace_ctx_factory: Callable[..., WorkspaceContext],
+    fake_solver_factory,
+    resolved_envs_factory,
+    write_fragment: Callable[[WorkspaceContext, dict, str], Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """More platforms don't make a merge hit the limits sooner."""
+    platforms = ["linux-64", "osx-arm64", "win-64"]
+    ctx = workspace_ctx_factory()
+    ctx.config.platforms = platforms
+    fake_solver_factory()
+    resolved_envs = resolved_envs_factory(default=platforms)
+    fragments = [write_fragment(ctx, resolved_envs, platform) for platform in platforms]
+    monkeypatch.setattr(lockfile_module, "MAX_LOCKFILE_BATCH_PACKAGE_REFS", 1)
+
+    merge_lockfiles(fragments, ctx)
+
+    assert lockfile_path(ctx).is_file()
+
+
+@pytest.mark.parametrize("platform", ["linux-64", "osx-arm64"], ids=["this", "other"])
+def test_merge_lockfiles_ignores_system_versions(
+    workspace_ctx_factory: Callable[..., WorkspaceContext],
+    fake_solver_factory,
+    resolved_envs_factory,
+    write_fragment: Callable[[WorkspaceContext, dict, str], Path],
+    platform: str,
+) -> None:
+    """The merging machine can't know the system versions of the locking one."""
+    ctx = workspace_ctx_factory(platform=platform)
+    fake_solver_factory()
+    fragment = write_fragment(ctx, resolved_envs_factory(default=[platform]), platform)
+    data = load_lockfile_data(fragment.read_text(encoding="utf-8"))
+    data["packages"][0]["depends"] = ["__glibc >=99", "__cuda >=99"]
+    data["packages"][0]["constrains"] = ["__unix <0"]
+    with fragment.open("w", encoding="utf-8") as stream:
+        yaml_dump(data, stream)
+    ctx.config.platform_system_requirements = {platform: {"cuda": "99"}}
+    ctx.config.features["default"].conda_dependencies["__archspec"] = MatchSpec(
+        "__archspec * nope"
+    )
+
+    merge_lockfiles([fragment], ctx)
+
+    assert lockfile_path(ctx).is_file()
 
 
 def test_merge_lockfiles_rejects_output_changed_while_reading_fragments(
@@ -6005,6 +6071,7 @@ def test_merge_lockfiles_package_record_consistency(
 ) -> None:
     """Same-URL package records from fragments must agree exactly."""
     ctx = workspace_ctx_factory(env_names=["default"])
+    ctx.config.platforms.append("osx-64")
     channel = str(Channel("conda-forge"))
     package_url = f"{channel}/noarch/demo-1.0-0.tar.bz2"
     frag_a = tmp_path / "conda.lock.linux-64"
@@ -6067,6 +6134,7 @@ def test_merge_lockfiles_accepts_aliased_package_metadata(
     workspace_ctx_factory: Callable[..., WorkspaceContext],
 ) -> None:
     ctx = workspace_ctx_factory(env_names=["default"])
+    ctx.config.platforms.append("osx-64")
     channel = str(Channel("conda-forge"))
     package_url = f"{channel}/noarch/demo-1.0-0.tar.bz2"
     fragments = []
