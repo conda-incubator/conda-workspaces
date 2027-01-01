@@ -430,7 +430,9 @@ def test_image_install_does_not_depend_on_other_project_files(
         ]
 
     root = "/workspaces/image-test"
-    assert copied_sources(build) == [
+    before_install, _ = build.split("\nRUN ", 1)
+    assert "workspace.tar.gz" not in build
+    assert copied_sources(before_install) == [
         [f"{root}/conda.lock", f"{root}/conda.lock"],
         [f"{root}/conda.toml", f"{root}/conda.toml"],
         [
@@ -439,6 +441,27 @@ def test_image_install_does_not_depend_on_other_project_files(
         ],
     ]
     assert copied_sources(final) == [[root, root]]
+
+
+def test_image_copies_environment_paths_literally(
+    image_workspace: Callable[..., tuple[WorkspaceConfig, WorkspaceContext]],
+    tmp_path: Path,
+) -> None:
+    config, ctx = image_workspace(manifest_extra='envs-dir = "envs[1]"\n')
+    image = WorkspaceImage.prepare(
+        config,
+        ctx,
+        environment="default",
+        platform="linux-64",
+        command=("python", "app.py"),
+        output=tmp_path / "result.oci.tar",
+    )
+    root = "/workspaces/image-test"
+
+    assert (
+        f'COPY --from=build ["{root}/envs[[]1]/default", "{root}/envs[1]/default"]'
+        in image.recipe().splitlines()
+    )
 
 
 def test_image_copies_activation_and_application_sources_from_manifest_directory(

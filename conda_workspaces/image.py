@@ -279,16 +279,15 @@ class WorkspaceImage:
         """Keep activation alongside its workspace when images are combined."""
         return str(PurePosixPath(self.workspace) / ".conda/bin/workspace-entrypoint")
 
-    def copy_source(self, path: str) -> str:
-        """Return the instruction that copies one workspace file between stages.
+    @staticmethod
+    def copy(stage: str, path: PurePosixPath | str) -> str:
+        """Return the instruction that copies *path* from another build stage.
 
         Docker expands variables, quotes, and wildcards even in JSON arguments.
         """
-        target = re.sub(
-            r"""([\\$'"])""", r"\\\1", str(PurePosixPath(self.workspace) / path)
-        )
+        target = re.sub(r"""([\\$'"])""", r"\\\1", str(path))
         source = re.sub(r"([*?\[])", r"[\1]", target)
-        return "COPY --from=sources " + json.dumps([source, target])
+        return f"COPY --from={stage} " + json.dumps([source, target])
 
     def recipe(self) -> str:
         """Return the BuildKit recipe with argv encoded as Dockerfile JSON arrays."""
@@ -354,7 +353,10 @@ class WorkspaceImage:
                 "USER 0",
                 "COPY --from=bootstrap /opt/conda /opt/conda",
                 # Other files would make BuildKit reinstall whenever they change.
-                *(self.copy_source(path) for path in self.install_inputs),
+                *(
+                    self.copy("sources", PurePosixPath(self.workspace) / path)
+                    for path in self.install_inputs
+                ),
                 "COPY tools /build",
                 "ENV PYTHONPATH=/build",
                 'WORKDIR "/build"',
@@ -371,8 +373,8 @@ class WorkspaceImage:
                     ]
                 ),
                 f"FROM {self.base_image}",
-                "COPY --from=build " + json.dumps([self.prefix, self.prefix]),
-                "COPY --from=sources " + json.dumps([self.workspace, self.workspace]),
+                self.copy("build", self.prefix),
+                self.copy("sources", self.workspace),
                 (
                     "COPY --from=build --chmod=0755 "
                     + json.dumps(["/build/entrypoint.sh", self.entrypoint])

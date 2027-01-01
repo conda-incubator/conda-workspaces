@@ -104,4 +104,5 @@ jobs:
           # The second build must not install the packages again.
           history=.conda/envs/runtime/conda-meta/history
           installed=$(docker run --rm first stat -c %Y $history)
-          test "$installed" = "$(docker run --rm second stat -c %Y $history)"
+          kept=$(docker run --rm second stat -c %Y $history)
+          test "$installed" = "$kept"

@@ -160,6 +160,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
   `docker run --user`. Installed scripts now keep the permissions of the original.
   Since 0.10.0, only the user who installed them could read them. Rebuild affected
   images.
+- Build workspace images if the workspace name or `envs-dir` contains square brackets.
+  The build failed because Docker reads them as a pattern.
 
 ## 0.14.1 — 2026-12-19
 
