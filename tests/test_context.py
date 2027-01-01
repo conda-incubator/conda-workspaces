@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import errno
 import os
+import shutil
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 from threading import Event, Thread
 from typing import TYPE_CHECKING
@@ -29,6 +33,8 @@ from conda_workspaces.models import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from tests.conftest import CreateWorkspaceEnv
 
 
@@ -68,6 +74,79 @@ def test_isolated_package_cache_reuses_nested_scratch(tmp_path: Path) -> None:
         assert context.pkgs_dirs == (str(configured_cache),)
 
     assert not scratch_cache.exists()
+
+
+@pytest.fixture
+def repodata_cache(tmp_path: Path) -> Iterator[Path]:
+    """Repodata cache of the only configured package cache."""
+    path = tmp_path / "configured-pkgs" / "cache"
+    path.mkdir(parents=True)
+    (path / "cached.json").write_bytes(b"cached")
+    with context._override("_pkgs_dirs", (str(path.parent),)):
+        yield path
+
+
+def test_isolated_package_cache_copies_cache_in_use(
+    repodata_cache: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another conda process can delete files and write to the shard database."""
+    (repodata_cache / "vanishing.json").touch()
+    copytree = shutil.copytree
+
+    def copytree_during_change(source, target, *, ignore=None, **kwargs):
+        def change(folder: str, names: list[str]) -> set[str]:
+            (Path(folder) / "vanishing.json").unlink()
+            return ignore(folder, names) if ignore else set()
+
+        return copytree(source, target, ignore=change, **kwargs)
+
+    monkeypatch.setattr(shutil, "copytree", copytree_during_change)
+    with closing(sqlite3.connect(repodata_cache / "repodata_shards.db")) as database:
+        database.execute("PRAGMA journal_mode = WAL")
+        with database:
+            database.execute("CREATE TABLE shards (url TEXT)")
+            database.execute("INSERT INTO shards VALUES ('recent')")
+
+        with isolated_package_cache(True):
+            copied = Path(context.pkgs_dirs[0]) / "cache"
+            assert sorted(path.name for path in copied.iterdir()) == [
+                "cached.json",
+                "repodata_shards.db",
+            ]
+            with closing(sqlite3.connect(copied / "repodata_shards.db")) as copy:
+                rows = copy.execute("SELECT url FROM shards").fetchall()
+
+    assert rows == [("recent",)]
+    assert sorted(path.name for path in repodata_cache.iterdir()) == [
+        "cached.json",
+        "repodata_shards.db",
+    ]
+
+
+def test_isolated_package_cache_copies_database_sqlite_cannot_open(
+    repodata_cache: Path,
+) -> None:
+    (repodata_cache / "repodata_shards.db").write_bytes(b"not a database" * 100)
+
+    with isolated_package_cache(True):
+        copied = Path(context.pkgs_dirs[0]) / "cache" / "repodata_shards.db"
+        assert copied.read_bytes() == b"not a database" * 100
+
+
+@pytest.mark.usefixtures("repodata_cache")
+def test_isolated_package_cache_reports_copy_errors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail(source: str, target: str) -> None:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(shutil, "copy2", fail)
+
+    with (
+        pytest.raises(shutil.Error, match="No space left"),
+        isolated_package_cache(True),
+    ):
+        pass
 
 
 def test_isolated_package_cache_serializes_threads(tmp_path: Path) -> None:

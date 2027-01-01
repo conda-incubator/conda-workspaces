@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import os
 import stat
-from contextlib import contextmanager
+from contextlib import closing, contextmanager, suppress
 from pathlib import Path
 from threading import RLock
 from typing import TYPE_CHECKING, cast
@@ -49,9 +49,25 @@ def isolated_package_cache(enabled: bool) -> Generator[None]:
             return
 
         import shutil
+        import sqlite3
         import tempfile
 
         from conda.base.context import context
+
+        def copy_cache_file(source: str, target: str) -> None:
+            # Another conda process can write to the cache while we copy it.
+            with suppress(FileNotFoundError):
+                if source.endswith(".db"):
+                    uri = f"{Path(source).as_uri()}?mode=rw"
+                    # SQLite can't open a WAL database in a read-only folder.
+                    with (
+                        suppress(sqlite3.Error),
+                        closing(sqlite3.connect(uri, uri=True)) as database,
+                        closing(sqlite3.connect(target)) as copy,
+                    ):
+                        database.backup(copy)
+                        return
+                shutil.copy2(source, target)
 
         configured_caches = context.pkgs_dirs
         with tempfile.TemporaryDirectory(prefix="conda-workspaces-pkgs-") as cache_dir:
@@ -59,7 +75,12 @@ def isolated_package_cache(enabled: bool) -> Generator[None]:
             for configured_cache in configured_caches:
                 repodata_cache = Path(configured_cache) / "cache"
                 if repodata_cache.is_dir():
-                    shutil.copytree(repodata_cache, scratch_cache / "cache")
+                    shutil.copytree(
+                        repodata_cache,
+                        scratch_cache / "cache",
+                        ignore=shutil.ignore_patterns("*.db-shm", "*.db-wal"),
+                        copy_function=copy_cache_file,
+                    )
                     break
             _package_cache_isolated = True
             try:

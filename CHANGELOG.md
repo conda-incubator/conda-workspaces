@@ -68,6 +68,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 - `conda workspace info --json` now reports dependencies from standard
   `pyproject.toml` metadata instead of failing. Provenance adds `source`
   (`workspace` or `project`), and `location` is `null` for `project`. (#265)
+- `--dry-run` no longer crashes if another conda process updates the repodata
+  cache at the same time.
 - Accept PyPI extras in any spelling, such as `TOML` or `Foo_Bar`, instead of
   failing with "Invalid extras names".
 - Install PyPI dependencies that accept any version, such as `six = "*"`. They
