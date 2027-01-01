@@ -93,6 +93,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 - Fail with a normal error if `[system-requirements]` contains a version range,
   such as `libc = "2.28.*"`. Locking for another system crashed with the rattler
   solver.
+- Let a running task clean up when its container is stopped and `conda task run`
+  is the container's first process. The stop signal never reached the task.
 - `conda workspace info --json` now reports dependencies from standard
   `pyproject.toml` metadata instead of failing. Provenance adds `source`
   (`workspace` or `project`), and `location` is `null` for `project`. (#265)

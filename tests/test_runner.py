@@ -2,12 +2,34 @@
 
 from __future__ import annotations
 
+import shutil
+import signal
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 from conda.base.constants import on_win
 
 from conda_workspaces.runner import SubprocessShell
+
+FIRST_PROCESS = ["unshare", "--user", "--map-root-user", "--pid", "--fork"]
+
+
+@pytest.fixture
+def first_process() -> list[str]:
+    """Return a command prefix that runs a program as process 1.
+
+    A real PID namespace keeps signals inside it. Never fake ``os.getpid``
+    instead: the runner would then signal every process of the current user.
+    """
+    if (
+        not sys.platform.startswith("linux")
+        or shutil.which("unshare") is None
+        or subprocess.run([*FIRST_PROCESS, "true"], capture_output=True).returncode
+    ):
+        pytest.skip("requires Linux user and PID namespaces")
+    return FIRST_PROCESS
 
 
 def test_run_simple_command(tmp_path):
@@ -316,3 +338,67 @@ def test_run_delegates_to_env_when_prefix_given(tmp_path, monkeypatch):
 
     assert code == 0
     assert len(called_with) == 1
+
+
+@pytest.mark.parametrize("activated", [False, True], ids=["direct", "activated"])
+def test_first_process_lets_stopped_task_finish(
+    tmp_path: Path,
+    first_process: list[str],
+    activated: bool,
+) -> None:
+    """The task stops its container, cleans up, and exits successfully."""
+    log = tmp_path / "log"
+    (tmp_path / "app.py").write_text(
+        "import os, signal, sys, time\n"
+        f"log = open({str(log)!r}, 'a', buffering=1)\n"
+        "def stop(*_):\n"
+        "    time.sleep(0.5)\n"
+        "    log.write('cleaned up\\n')\n"
+        "    sys.exit(0)\n"
+        "signal.signal(signal.SIGTERM, stop)\n"
+        "log.write('started\\n')\n"
+        "os.kill(1, signal.SIGTERM)\n"
+        "time.sleep(5)\n"
+        "log.write('not stopped\\n')\n",
+        encoding="utf-8",
+    )
+    prefix = Path(sys.prefix) if activated else None
+    runner = (
+        "from pathlib import Path, PosixPath\n"
+        "from conda_workspaces.runner import SubprocessShell\n"
+        f"command = [{sys.executable!r}, 'app.py']\n"
+        f"cwd = Path({str(tmp_path)!r})\n"
+        f"print(SubprocessShell().run(command, {{}}, cwd, {prefix!r}))\n"
+    )
+
+    result = subprocess.run(
+        [*first_process, sys.executable, "-c", runner],
+        timeout=60,
+        check=True,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+
+    assert log.read_text(encoding="utf-8").splitlines() == ["started", "cleaned up"]
+    assert result.stdout.strip() == str(-signal.SIGTERM)
+
+
+def test_first_process_exits_on_interrupt(
+    tmp_path: Path, first_process: list[str]
+) -> None:
+    """Shells start background processes with SIGINT ignored. Don't wait for them."""
+    runner = (
+        "from pathlib import Path\n"
+        "from conda_workspaces.runner import SubprocessShell\n"
+        "command = 'sleep 8 & kill -INT 1; wait'\n"
+        f"SubprocessShell().run(command, {{}}, Path({str(tmp_path)!r}))\n"
+    )
+
+    result = subprocess.run(
+        [*first_process, sys.executable, "-c", runner],
+        timeout=5,
+        check=False,
+        capture_output=True,
+    )
+
+    assert result.returncode != 0
