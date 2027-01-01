@@ -403,6 +403,44 @@ def test_image_only_builds_supported_linux_targets(
         )
 
 
+def test_image_install_does_not_depend_on_other_project_files(
+    image_workspace: Callable[..., tuple[WorkspaceConfig, WorkspaceContext]],
+    tmp_path: Path,
+) -> None:
+    config, ctx = image_workspace(
+        manifest_extra='[activation]\nscripts = ["scripts/activate $[1].sh"]\n',
+        files={"scripts/activate $[1].sh": "export APP_READY=yes\n"},
+    )
+    image = WorkspaceImage.prepare(
+        config,
+        ctx,
+        environment="default",
+        platform="linux-64",
+        command=("python", "app.py"),
+        output=tmp_path / "result.oci.tar",
+    )
+    build, final = image.recipe().split(" AS build\n", 1)[1].split("\nFROM ", 1)
+
+    def copied_sources(stage: str) -> list[list[str]]:
+        prefix = "COPY --from=sources "
+        return [
+            json.loads(line.removeprefix(prefix))
+            for line in stage.splitlines()
+            if line.startswith(prefix)
+        ]
+
+    root = "/workspaces/image-test"
+    assert copied_sources(build) == [
+        [f"{root}/conda.lock", f"{root}/conda.lock"],
+        [f"{root}/conda.toml", f"{root}/conda.toml"],
+        [
+            f"{root}/scripts/activate \\$[[]1].sh",
+            f"{root}/scripts/activate \\$[1].sh",
+        ],
+    ]
+    assert copied_sources(final) == [[root, root]]
+
+
 def test_image_copies_activation_and_application_sources_from_manifest_directory(
     image_workspace: Callable[..., tuple[WorkspaceConfig, WorkspaceContext]],
     tmp_path: Path,

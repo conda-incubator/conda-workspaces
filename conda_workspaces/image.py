@@ -78,6 +78,7 @@ class WorkspaceImage:
     input_hashes: dict[str, str]
     workspace: str
     prefix: str
+    install_inputs: list[str]
 
     @classmethod
     def prepare(
@@ -270,12 +271,24 @@ class WorkspaceImage:
             hashes,
             workspace,
             prefix,
+            sorted(path.relative_to(root).as_posix() for path in required),
         )
 
     @property
     def entrypoint(self) -> str:
         """Keep activation alongside its workspace when images are combined."""
         return str(PurePosixPath(self.workspace) / ".conda/bin/workspace-entrypoint")
+
+    def copy_source(self, path: str) -> str:
+        """Return the instruction that copies one workspace file between stages.
+
+        Docker expands variables, quotes, and wildcards even in JSON arguments.
+        """
+        target = re.sub(
+            r"""([\\$'"])""", r"\\\1", str(PurePosixPath(self.workspace) / path)
+        )
+        source = re.sub(r"([*?\[])", r"[\1]", target)
+        return "COPY --from=sources " + json.dumps([source, target])
 
     def recipe(self) -> str:
         """Return the BuildKit recipe with argv encoded as Dockerfile JSON arrays."""
@@ -340,7 +353,8 @@ class WorkspaceImage:
                 f"FROM {self.base_image} AS build",
                 "USER 0",
                 "COPY --from=bootstrap /opt/conda /opt/conda",
-                "COPY --from=sources " + json.dumps([self.workspace, self.workspace]),
+                # Other files would make BuildKit reinstall whenever they change.
+                *(self.copy_source(path) for path in self.install_inputs),
                 "COPY tools /build",
                 "ENV PYTHONPATH=/build",
                 'WORKDIR "/build"',

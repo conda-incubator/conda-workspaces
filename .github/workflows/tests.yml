@@ -7,6 +7,7 @@ on:
     paths:
       - ".github/workflows/tests.yml"
       - "conda_workspaces/**"
+      - "examples/container/**"
       - "pixi.lock"
       - "pyproject.toml"
       - "tests/**"
@@ -14,6 +15,7 @@ on:
     paths:
       - ".github/workflows/tests.yml"
       - "conda_workspaces/**"
+      - "examples/container/**"
       - "pixi.lock"
       - "pyproject.toml"
       - "tests/**"
@@ -75,3 +77,43 @@ jobs:
           files: coverage.xml
           fail_ci_if_error: ${{ github.event_name != 'pull_request' }}
           token: ${{ secrets.CODECOV_TOKEN }}
+
+  image:
+    name: Workspace image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: prefix-dev/setup-pixi@d1af373bdf6d2a003fc7eb787cdc422fc85ab0aa # v0.11.4
+        with:
+          environments: dev
+      - name: Build and run the example, then change its source and repeat
+        run: |
+          example=examples/container
+          prefix=/workspaces/workspace-container-example/.conda/envs/runtime
+          build() {
+            pixi run -e dev python -m conda workspace --file $example/conda.toml \
+              image -e runtime --platform linux-64 --builder ci -t example --load \
+              -- python -m workspace_container_example
+          }
+          check() {
+            docker run --rm --network none example | tee output.json
+            jq -e --arg prefix $prefix --arg key "$1" '. == {
+              prefix: $prefix,
+              ($key): "Hello from the locked workspace",
+              hook: "activated at \($prefix)",
+              arguments: []
+            }' output.json
+          }
+          install_time() {
+            docker run --rm example stat -c %Y $prefix/conda-meta/history
+          }
+
+          docker buildx create --name ci --driver docker-container
+          build
+          check message
+          installed=$(install_time)
+
+          perl -pi -e 's/"message"/"greeting"/' $example/workspace_container_example.py
+          build
+          check greeting
+          test "$installed" = "$(install_time)"
