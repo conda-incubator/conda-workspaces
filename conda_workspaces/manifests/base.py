@@ -494,7 +494,8 @@ class ManifestParser(ABC):
         Bare strings remain plain conda subdirs.  Inline tables can
         add virtual package requirements and optional Pixi rich-platform
         names, e.g. ``{ name = "linux-64-cuda", platform = "linux-64",
-        cuda = "12" }``.  The returned platform list contains the
+        cuda = "12" }``.  ``subdir`` is Pixi's newer name for ``platform``.
+        The returned platform list contains the
         declared names used by features and lockfiles; ``platform_subdirs``
         records the concrete conda subdir each name solves against.
         """
@@ -527,7 +528,12 @@ class ManifestParser(ABC):
                     "[workspace].platforms entries must be strings or inline tables",
                 )
 
-            raw_subdir = item.get("platform")
+            if "subdir" in item and "platform" in item:
+                raise WorkspaceParseError(
+                    path,
+                    "Rich platform entries cannot set both `platform` and `subdir`.",
+                )
+            raw_subdir = item.get("subdir", item.get("platform"))
             raw_name = item.get("name")
             if raw_subdir is None and raw_name is None:
                 raise WorkspaceParseError(

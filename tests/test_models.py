@@ -849,11 +849,13 @@ def test_resolution_work_counts_every_target_table(
     ("platform", "expected"),
     [
         pytest.param("linux-64", {"cuda": "12.0", "glibc": "2.28"}, id="override"),
-        pytest.param("osx-arm64", {"cuda": "12.0", "glibc": "2.17"}, id="fallback"),
+        pytest.param("linux-aarch64", {"cuda": "12.0", "glibc": "2.17"}, id="fallback"),
+        pytest.param("osx-arm64", {"cuda": "11.0"}, id="declared-for-platform"),
+        pytest.param(None, {"cuda": "12.0", "glibc": "2.17"}, id="no-platform"),
     ],
 )
 def test_config_merged_system_requirements_with_platform(
-    platform: str,
+    platform: str | None,
     expected: dict[str, str],
 ) -> None:
     default_feat = Feature(
@@ -861,13 +863,56 @@ def test_config_merged_system_requirements_with_platform(
         system_requirements={"cuda": "12.0", "glibc": "2.17"},
     )
     config = WorkspaceConfig(
-        platform_system_requirements={"linux-64": {"glibc": "2.28"}},
+        platform_system_requirements={
+            "linux-64": {"glibc": "2.28"},
+            "osx-arm64": {"cuda": "11.0"},
+        },
         features={"default": default_feat},
         environments={"default": Environment(name="default")},
     )
     env = config.environments["default"]
 
     assert config.merged_system_requirements(env, platform=platform) == expected
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("linux", ["linux"]),
+        ("libc", ["linux"]),
+        ("glibc", ["linux"]),
+        ("musl", ["linux"]),
+        ("eglibc", ["linux"]),
+        ("macos", ["mac"]),
+        ("osx", ["mac"]),
+        ("windows", ["windows"]),
+        ("win", ["windows"]),
+        ("cuda", ["linux", "windows", "freebsd"]),
+        ("archspec", ["linux", "mac", "windows", "freebsd"]),
+    ],
+    ids=lambda value: value if isinstance(value, str) else "-".join(value),
+)
+@pytest.mark.parametrize("prefix", ["", "__"], ids=["manifest", "virtual"])
+def test_config_scopes_system_requirements_to_operating_system(
+    name: str, expected: list[str], prefix: str
+) -> None:
+    """A requirement only reaches platforms that can have the virtual package."""
+    requirements = {f"{prefix}{name}": "1"}
+    config = WorkspaceConfig(
+        platforms=["linux", "mac", "windows", "freebsd"],
+        platform_subdirs={
+            "linux": "linux-64",
+            "mac": "osx-arm64",
+            "windows": "win-64",
+            "freebsd": "freebsd-64",
+        },
+        features={"default": Feature(name="default", system_requirements=requirements)},
+    )
+    env = config.environments["default"]
+
+    merged = {p: config.merged_system_requirements(env, p) for p in config.platforms}
+
+    assert merged == {p: requirements if p in expected else {} for p in merged}
 
 
 def test_config_merged_channels_feature_adds_new():

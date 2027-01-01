@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar
 
 from conda.exceptions import CondaValueError
+from conda.models.version import VersionSpec
 
 from .exceptions import (
     CondaWorkspacesError,
@@ -150,7 +151,10 @@ class ResolvedEnvironment:
         )
 
     def system_requirement_version(self, name: str) -> str | None:
-        """Look up a system requirement by conda or Pixi-facing virtual name."""
+        """Look up a system requirement by conda or Pixi-facing virtual name.
+
+        Ranges such as ``12.*`` are ignored, since no machine has such a version.
+        """
         name = name.removeprefix("__")
         name = self._SYSTEM_REQUIREMENT_NAMES.get(name, name)
         candidates = (
@@ -165,7 +169,7 @@ class ResolvedEnvironment:
             version = self.system_requirements.get(
                 candidate
             ) or self.system_requirements.get(f"__{candidate}")
-            if version:
+            if version and VersionSpec(version).is_exact():
                 return version
         return None
 
@@ -201,11 +205,12 @@ class ResolvedEnvironment:
            ``__osx >= 10.15`` / ``>= 11.0`` for ``osx-64`` / ``osx-arm64``
            cross-compiles, presence-only ``__win`` for win targets).
 
-        ``__cuda`` and ``__archspec`` are *not* seeded — the caller must
-        opt in via ``[system-requirements]`` or ``CONDA_OVERRIDE_*`` if
-        they want those available.  Native solves (target family matches
-        host family) return an empty mapping so byte-for-byte output stays
-        unchanged.
+        ``__cuda`` has no baseline.  A version declared in the manifest is
+        used on every host where conda detects no CUDA, so that machines
+        without a GPU can lock for it.  ``__archspec`` is *not* seeded, since
+        conda always reports one.  Otherwise, native solves (target family
+        matches host family) return an empty mapping so byte-for-byte output
+        stays unchanged.
         """
         from conda.base.context import context as conda_context
 
@@ -215,11 +220,17 @@ class ResolvedEnvironment:
                     return fam
             return ""
 
-        target_family = family(platform)
-        if not target_family or family(conda_context.subdir) == target_family:
-            return {}
-
         baseline: dict[str, str] = {}
+        cuda = self.system_requirement_version("cuda")
+        if cuda and not any(
+            record.name == "__cuda"
+            for record in conda_context.plugin_manager.get_virtual_package_records()
+        ):
+            baseline["CONDA_OVERRIDE_CUDA"] = cuda
+
+        target_family = family(platform)
+        if target_family == family(conda_context.subdir):
+            target_family = ""
         if target_family == "linux":
             baseline["CONDA_OVERRIDE_LINUX"] = (
                 self.system_requirement_version("linux") or "4.18"

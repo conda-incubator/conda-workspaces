@@ -145,6 +145,11 @@ generated-name style, for example
 backing `platform` subdir is used for conda solves and package URL
 validation.
 
+`subdir` is accepted as another name for `platform`. Pixi 0.85 introduced it
+and deprecated `platform`. conda-workspaces 0.14.1 and earlier can't read
+`subdir`, so commands that change the manifest still write `platform`. An entry
+that sets both keys is invalid, even if their values match.
+
 ### `[workspace.archive]`
 
 Archive settings used by `conda workspace archive`.
@@ -247,9 +252,15 @@ Default-feature activation settings.
 
 Default-feature system-level constraints (e.g. minimum glibc, macOS
 version). Recognised keys mirror conda's virtual-package names
-(`__glibc`, `__osx`, `__cuda`, …). Values are stringified version
-constraints, except `libc` may also use pixi's inline table form
+(`__glibc`, `__osx`, `__cuda`, …). Values are minimum versions, such as
+`"2.28"`. `libc` may also use pixi's inline table form
 `{ family = "glibc", version = "2.28" }`.
+
+Entries only apply to platforms that can have the virtual package: `linux`
+and `libc` (or `glibc`) to `linux-*`, `macos` (or `osx`) to `osx-*`,
+`windows` (or `win`) to `win-*`, and `cuda` to everything except `osx-*`.
+Other entries apply to every platform. pixi does the same for the keys it
+accepts here: `linux`, `libc`, `macos`, `cuda` and `archspec`.
 
 ### `[target.<platform>]`
 

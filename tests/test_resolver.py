@@ -427,7 +427,7 @@ def test_resolve_system_requirements_merged():
     ("platform", "expected"),
     [
         pytest.param("linux-64", {"cuda": "12.0", "glibc": "2.28"}, id="linux"),
-        pytest.param("osx-arm64", {"cuda": "12.0", "osx": "13.0"}, id="osx"),
+        pytest.param("osx-arm64", {"osx": "13.0"}, id="osx"),
         pytest.param("win-64", {"cuda": "12.0"}, id="win"),
     ],
 )

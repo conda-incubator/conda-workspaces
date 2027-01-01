@@ -405,9 +405,10 @@ Two mechanisms keep each solve targeted at the right subdir:
 
 Users can still influence virtual packages through the usual channels:
 
-- Per-feature `[system-requirements]` entries are translated into
+- Per-feature `[system-requirements]` entries that apply to the target's
+  operating system are translated into
   `MatchSpec("__<name> >=<version>")` and fed to the solver (see
-  `envs._apply_system_requirements`).
+  `ResolvedEnvironment.system_requirement_specs`).
 - `CONDA_OVERRIDE_*` environment variables are honoured because they
   flow through `context._override_virtual_packages` untouched.
 
@@ -422,8 +423,9 @@ mirroring `rattler_virtual_packages::VirtualPackages::detect_for_platform`:
 and a `[system-requirements]` entry for the same virtual package is
 lifted into the baseline override so the record that populates and
 the spec that checks agree on the version. `__cuda` and `__archspec`
-have no automatic baseline. Callers who need them must opt in via
-`[system-requirements]` or `CONDA_OVERRIDE_*`.
+have no automatic baseline. A `cuda` version in `[system-requirements]` is
+used if conda detects none. To change `__archspec`, set
+`CONDA_OVERRIDE_ARCHSPEC`.
 
 Cross-platform solves are fail-fast by default: the first unsatisfiable
 `(environment, platform)` pair raises `SolveError` with the platform

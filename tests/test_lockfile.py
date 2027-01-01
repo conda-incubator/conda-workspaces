@@ -18,6 +18,7 @@ if TYPE_CHECKING:
 
     from tests.conftest import SnapshotTree
 
+from conda.auxlib import NULL
 from conda.base.constants import UpdateModifier
 from conda.base.context import context as conda_context
 from conda.common.serialize.yaml import dump as yaml_dump
@@ -5121,6 +5122,10 @@ def test_virtual_package_overrides_respect_existing_env(
             {"osx": "12.0"},
             {"CONDA_OVERRIDE_LINUX": "4.18", "CONDA_OVERRIDE_GLIBC": "2.17"},
         ),
+        (
+            {"glibc": "2.28.*"},
+            {"CONDA_OVERRIDE_LINUX": "4.18", "CONDA_OVERRIDE_GLIBC": "2.17"},
+        ),
     ],
     ids=[
         "default-baseline",
@@ -5129,6 +5134,7 @@ def test_virtual_package_overrides_respect_existing_env(
         "dunder-name-wins",
         "linux-kernel-requirement",
         "unrelated-requirement-ignored",
+        "range-ignored",
     ],
 )
 def test_virtual_package_overrides_lift_system_requirements(
@@ -5143,6 +5149,84 @@ def test_virtual_package_overrides_lift_system_requirements(
 
     env = ResolvedEnvironment(name="test", system_requirements=system_requirements)
     assert env.virtual_package_overrides("linux-64") == expected
+
+
+@pytest.mark.parametrize("host", ["osx-arm64", "linux-64"])
+@pytest.mark.parametrize(
+    ("declared", "detected", "override", "expected"),
+    [
+        ({"cuda": "12"}, NULL, None, ["12"]),
+        ({"cuda": "12"}, "13.0", None, ["13.0"]),
+        ({"cuda": "12"}, NULL, "12.4", ["12.4"]),
+        ({"cuda": "12"}, NULL, "", []),
+        ({}, NULL, None, []),
+        ({"cuda": "*"}, NULL, None, []),
+        ({"cuda": "12,<13"}, NULL, None, []),
+    ],
+    ids=[
+        "declared",
+        "detected-wins",
+        "override-wins",
+        "override-off",
+        "undeclared",
+        "any-version",
+        "range",
+    ],
+)
+def test_declared_cuda_is_used_without_cuda_on_the_machine(
+    monkeypatch: pytest.MonkeyPatch,
+    host: str,
+    declared: dict[str, str],
+    detected: Any,
+    override: str | None,
+    expected: list[str],
+) -> None:
+    """The declared version only fills in for CUDA that conda can't detect."""
+    monkeypatch.setattr(conda_context, "_subdir", host)
+    monkeypatch.setattr(
+        "conda.plugins.virtual_packages.cuda.cached_cuda_version", lambda: detected
+    )
+    monkeypatch.delenv("CONDA_OVERRIDE_CUDA", raising=False)
+    if override is not None:
+        monkeypatch.setenv("CONDA_OVERRIDE_CUDA", override)
+
+    env = ResolvedEnvironment(name="test", system_requirements=declared)
+    with env.scoped_virtual_packages("linux-64"):
+        records = conda_context.plugin_manager.get_virtual_package_records()
+
+    assert [record.version for record in records if record.name == "__cuda"] == expected
+
+
+def test_lockfile_install_checks_declared_cuda_on_this_machine(
+    workspace_ctx_factory: Callable[..., WorkspaceContext],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A lockfile that is current for the declared CUDA still needs real CUDA."""
+    monkeypatch.delenv("CONDA_OVERRIDE_CUDA", raising=False)
+    monkeypatch.setattr(
+        "conda.plugins.virtual_packages.cuda.cached_cuda_version", lambda: NULL
+    )
+    ctx = workspace_ctx_factory()
+    ctx.config.platform_system_requirements = {"linux-64": {"cuda": "12"}}
+    monkeypatch.setattr(conda_context, "_native_subdir", lambda: "linux-64")
+    monkeypatch.setattr("conda.misc.get_package_records_from_explicit", lambda urls: [])
+    data = {
+        "version": 1,
+        "environments": {
+            "default": {
+                "channels": [{"url": "https://conda.anaconda.org/conda-forge"}],
+                "packages": {"linux-64": []},
+            }
+        },
+        "packages": [],
+    }
+
+    status = check_lockfile_satisfiability(ctx.config, data, "linux-64")
+    assert status.status == LockfileStatus.UP_TO_DATE, status.reason
+    with pytest.raises(CondaWorkspacesError, match="does not satisfy __cuda"):
+        LockfileInstallPlan.prepare(
+            ctx, "default", platform="linux-64", lockfile_data=data
+        )
 
 
 @pytest.mark.parametrize(

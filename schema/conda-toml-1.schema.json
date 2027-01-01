@@ -154,6 +154,10 @@
         "platform": {
           "$ref": "#/$defs/platform"
         },
+        "subdir": {
+          "$ref": "#/$defs/platform",
+          "description": "Another name for `platform`. Cannot be combined with it."
+        },
         "archspec": {
           "type": "string"
         },
@@ -193,8 +197,14 @@
         },
         {
           "required": ["platform"]
+        },
+        {
+          "required": ["subdir"]
         }
       ],
+      "not": {
+        "required": ["platform", "subdir"]
+      },
       "additionalProperties": false
     },
     "channel": {
