@@ -78,6 +78,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
   With `libc = "2.28"`, `conda workspace lock` failed for macOS and Windows with
   "packages not found". The same happened with `macos` and `windows` entries on
   other systems, and with `cuda` on macOS.
+- Lock environments that declare `cuda` on machines without CUDA. This failed
+  unless `CONDA_OVERRIDE_CUDA` was set. On machines with CUDA, the installed
+  version is still used. Installing still needs the declared version or newer.
 - `conda workspace info --json` now reports dependencies from standard
   `pyproject.toml` metadata instead of failing. Provenance adds `source`
   (`workspace` or `project`), and `location` is `null` for `project`. (#265)

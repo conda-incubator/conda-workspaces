@@ -303,6 +303,10 @@ ensures the solver only picks packages compatible with the declared
 system capabilities. Each one only applies to platforms that can have it:
 `glibc` to Linux, and `cuda` to Linux and Windows.
 
+You can lock an environment that declares `cuda` on a machine without CUDA. The
+solve then uses the declared version. Installing the environment still needs a
+machine with that version or newer.
+
 ## Channel priority
 
 The workspace-level `channel-priority` setting overrides conda's global
