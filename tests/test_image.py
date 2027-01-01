@@ -414,6 +414,10 @@ def test_image_only_builds_supported_linux_targets(
         "A=s3cret\0",
         "PATH=s3cret",
         "CONDA_PREFIX=s3cret",
+        "CONDARC=s3cret",
+        "_CONDA_ROOT=s3cret",
+        "BASH_ENV=s3cret",
+        "PS2=s3cret",
         "PPID=s3cret",
         "UID=s3cret",
         "PS1=s3cret",
@@ -427,6 +431,10 @@ def test_image_only_builds_supported_linux_targets(
         "null",
         "path",
         "conda",
+        "conda-config",
+        "conda-internal",
+        "sourced-by-bash",
+        "changed-by-bash",
         "read-only-in-bash",
         "read-only-unless-inherited",
         "removed-by-bash",
@@ -491,6 +499,7 @@ def test_image_env_vars_are_literal_runtime_defaults(
         for line in final.splitlines()
         if line.startswith("ENV ") and not line.startswith("ENV PATH=")
     ] == expected_lines
+    assert not [name for name in expected_values if f"ENV {name}=" in build]
     entrypoint_arguments = json.loads(build.splitlines()[-1].split(" ", 2)[2])
     assert entrypoint_arguments[-len(expected_values) :] == list(expected_values)
     assert image.preview()["env_vars"] == expected_values

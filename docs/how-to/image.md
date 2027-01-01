@@ -131,13 +131,12 @@ single container, use `docker run -e`:
 docker run --rm -e APP_MODE=debug myapp:latest
 ```
 
-This only works for variables set with `--env-var`. Activation replaces other
-values passed with `docker run -e` if the manifest or a hook sets the same
-variable.
+You can also pass variables that have no default in the image. If the manifest or a
+hook sets the same variable, it replaces the value you passed.
 
 Activation hooks can read these variables, but package installation doesn't see
-them. `PATH`, names starting with `CONDA_`, and a few variables that bash
-reserves can't be set.
+them. You can't set `PATH`, `CONDARC`, names that start with `CONDA_` or `BASH_`, or
+other variables that conda or bash controls, such as `PWD`.
 
 Anyone with the image can read these values, so don't use `--env-var` for
 passwords or tokens. Pass those when you start the container.

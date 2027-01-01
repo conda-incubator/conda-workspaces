@@ -38,8 +38,13 @@ def activation_script(
         if not re.fullmatch("[A-Za-z_][A-Za-z0-9_]*", name):
             raise CondaWorkspacesError("Invalid activation environment variable name.")
     if image_defaults:
-        saved = " ".join(f'${{{name}+"{name}=${name}"}}' for name in image_defaults)
-        lines.append(f"_workspace_image_defaults=({saved})")
+        # Bash exports only what the container started with, not its own variables.
+        lines.append("_CONDA_IMAGE_DEFAULTS=()")
+        lines += [
+            f'[[ $(declare -p {name} 2>/dev/null) != "declare -x"* ]] || '
+            f'_CONDA_IMAGE_DEFAULTS+=("{name}=${name}")'
+            for name in image_defaults
+        ]
     if unset:
         lines.append("unset " + " ".join(sorted(unset)))
     paths = [
@@ -60,17 +65,20 @@ def activation_script(
     )
     for name, value in exports.items():
         if name not in bootstrap_variables:
-            unless_set = f'[ -n "${{{name}+x}}" ] || ' if name in image_defaults else ""
-            lines.append(f"{unless_set}export {name}={shlex.quote(str(value))}")
-    for script in activation["scripts"]["activate"]:
-        lines.append(". " + shlex.quote(script))
+            lines.append(f"export {name}={shlex.quote(str(value))}")
     if image_defaults:
         # Without arguments, export would print all variables.
         lines.append(
-            "[ ${#_workspace_image_defaults[@]} -eq 0 ] || "
-            'export "${_workspace_image_defaults[@]}"'
+            "[ ${#_CONDA_IMAGE_DEFAULTS[@]} -eq 0 ] || "
+            'export "${_CONDA_IMAGE_DEFAULTS[@]}"'
         )
-    lines.append('exec "$@"')
+    for script in activation["scripts"]["activate"]:
+        lines.append(". " + shlex.quote(script))
+    # Hooks can make variables read-only in bash, so set the defaults outside of it.
+    defaults = (
+        '/usr/bin/env -- "${_CONDA_IMAGE_DEFAULTS[@]}" ' if image_defaults else ""
+    )
+    lines.append(f'exec {defaults}"$@"')
     return "\n".join(lines) + "\n"
 
 

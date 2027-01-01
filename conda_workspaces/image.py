@@ -53,10 +53,15 @@ DEFAULT_BASE_IMAGE: Final = "debian:bookworm-slim"
 BOOTSTRAP_IMAGE: Final = "quay.io/condaforge/miniforge3:26.7.2-0"
 BUILD_TOOLS: Final = ("conda>=26.10", "conda-workspaces")
 OCI_PLATFORMS: Final = {"linux-64": "linux/amd64", "linux-aarch64": "linux/arm64"}
-# Bash removes PS1 in scripts. The entrypoint fails if it exports one of the others.
-RESERVED_BASH_VARIABLES: Final = frozenset(
-    {"BASHOPTS", "BASH_VERSINFO", "EUID", "PPID", "PS1", "SHELLOPTS", "UID"}
+# The entrypoint runs in bash, which changes most of these. Conda reads the others.
+RESERVED_VARIABLES: Final = frozenset(
+    """
+    _ BASH BASHOPTS BASHPID COMP_WORDBREAKS CONDARC EPOCHREALTIME EPOCHSECONDS EUID
+    HISTCMD IFS LINENO OLDPWD OPTERR OPTIND PATH PPID PS1 PS2 PS4 PWD RANDOM SECONDS
+    SHELLOPTS SHLVL SRANDOM UID
+    """.split()
 )
+RESERVED_PREFIXES: Final = ("BASH_", "CONDA_", "_CONDA_", "_CE_")
 
 
 @dataclass
@@ -298,11 +303,7 @@ class WorkspaceImage:
                     f"The --env-var value of {name} cannot contain line breaks "
                     "or null characters."
                 )
-            if (
-                name == "PATH"
-                or name.startswith("CONDA_")
-                or name in RESERVED_BASH_VARIABLES
-            ):
+            if name in RESERVED_VARIABLES or name.startswith(RESERVED_PREFIXES):
                 raise CondaWorkspacesError(
                     f"--env-var cannot set {name}. Conda or bash controls it."
                 )
