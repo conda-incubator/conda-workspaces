@@ -266,6 +266,7 @@ def check_lockfile_satisfiability(
     _channel_locations_cache: dict[tuple[int, str], ChannelLocations] | None = None,
     _resolution_budget: list[int] | None = None,
     _exact_target: bool = False,
+    _virtual_packages: bool = True,
 ) -> LockfileStatus:
     """Check whether *lockfile_data* satisfies the manifest's requirements.
 
@@ -481,16 +482,22 @@ def check_lockfile_satisfiability(
             ),
         ]
         requested_specs.extend(target_resolved.system_requirement_specs())
+        if not _virtual_packages:
+            requested_specs = [
+                spec for spec in requested_specs if not spec.name.startswith("__")
+            ]
         try:
             dependencies = [
                 (record, MatchSpec(dependency))
                 for record in records
                 for dependency in record.depends
+                if _virtual_packages or not dependency.startswith("__")
             ]
             constraints = [
                 (record, MatchSpec(constraint))
                 for record in records
                 for constraint in record.constrains
+                if _virtual_packages or not constraint.startswith("__")
             ]
         except ValueError as exc:
             return LockfileStatus(status=_stale, reason=str(exc))
@@ -822,6 +829,7 @@ class CondaLockLoader(EnvironmentSpecBase):
         *,
         match_budget_scope: Literal["target", "platform"],
         default_platform: str | None = None,
+        virtual_packages: bool = True,
     ) -> LockfileStatus:
         """Check exact environment/platform targets after one manifest validation.
 
@@ -830,6 +838,8 @@ class CondaLockLoader(EnvironmentSpecBase):
         modes also enforce one operation-wide wildcard comparison limit.
         Omit *targets* to check every declared target, using *default_platform*
         (or conda's current subdir) for environments without platform lists.
+        Set *virtual_packages* to false to ignore system versions such as
+        ``__glibc``, which this machine can't know for the others.
         """
         from conda.base.context import context as conda_context
 
@@ -915,6 +925,7 @@ class CondaLockLoader(EnvironmentSpecBase):
                 _channel_locations_cache=channel_locations_cache,
                 _resolution_budget=resolution_budget,
                 _exact_target=True,
+                _virtual_packages=virtual_packages,
             )
             if status.status != LockfileStatus.UP_TO_DATE:
                 return status
@@ -2569,13 +2580,12 @@ def merge_lockfiles(
     workspace manifest declares the fragment environment, its channel
     list is canonical: fragments may omit unused manifest channels, but
     any channels they do declare must be an ordered subset of the
-    manifest's list.  Fragment environments not declared in the manifest
-    keep the stricter legacy rule and must agree on their ``channels``
-    list entry-for-entry and in the same order.  Two fragments may not
-    both carry entries for the same ``(environment, platform)`` pair —
-    overlapping platforms indicate a misconfigured pipeline rather than
-    a legitimate merge.  Any violation raises
-    :class:`LockfileMergeError` and nothing is written.
+    manifest's list.  Two fragments may not both carry entries for the
+    same ``(environment, platform)`` pair — overlapping platforms
+    indicate a misconfigured pipeline rather than a legitimate merge.
+    The result must also fit the manifest on every platform, apart from
+    system versions, which are checked at install time.  Any violation
+    raises :class:`LockfileMergeError` and nothing is written.
 
     The merge happens at the YAML layer — going through
     :class:`CondaLockLoader` would force
@@ -2618,7 +2628,6 @@ def merge_lockfiles(
     manifest_env_channels: dict[str, list[dict[str, str]]] = {}
     manifest_env_channel_urls: dict[str, list[str]] = {}
     equal_package_record_pairs: dict[tuple[int, int], tuple[object, object]] = {}
-    equal_channel_pairs: dict[tuple[int, int], tuple[object, object]] = {}
     fragment_bytes = 0
     fragment_items = 0
     fragment_strings = DocumentStringBudget(MAX_LOCKFILE_BYTES)
@@ -2735,26 +2744,10 @@ def merge_lockfiles(
                             ],
                         ) from exc
                 channels = list(manifest_channels)
-            existing = env_channels.get(env_name)
-            if existing is None:
+            if env_name not in env_channels:
                 env_order.append(env_name)
                 env_channels[env_name] = channels
                 env_platforms[env_name] = {}
-            elif not document_values_equal(
-                existing,
-                channels,
-                equal_value_pairs=equal_channel_pairs,
-            ):
-                raise LockfileMergeError(
-                    f"environment '{env_name}' channels differ between "
-                    f"fragments; '{path}' disagrees with an earlier fragment",
-                    hints=[
-                        (
-                            "Every fragment must declare the same channel list"
-                            " (same entries, same order) for a shared environment."
-                        ),
-                    ],
-                )
             for platform, refs in (env_data.get("packages") or {}).items():
                 pair = (env_name, platform)
                 if pair in seen_pairs:
@@ -2863,6 +2856,19 @@ def merge_lockfiles(
         merged = CondaLockLoader.redact_data_urls(merged)
     except ValueError as exc:
         raise LockfileMergeError(str(exc)) from exc
+
+    loader = CondaLockLoader(out_path, data=merged)
+    # Check each platform on its own, so that the size limits are the same as in
+    # ``conda workspace info`` and don't shrink with the number of platforms.
+    for target in sorted({platform for _, platform in seen_pairs}) or [ctx.platform]:
+        status = loader.check_targets(
+            ctx.config,
+            (pair for pair in seen_pairs if pair[1] == target),
+            match_budget_scope="target",
+            virtual_packages=False,
+        )
+        if status.status != LockfileStatus.UP_TO_DATE:
+            raise LockfileMergeError(status.reason)
 
     buf = io.StringIO()
     yaml_dump(merged, buf)

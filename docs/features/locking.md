@@ -186,7 +186,12 @@ writes records for its selected platforms and environments.
 
 `--merge` loads every fragment, validates that they agree on schema
 version and on each shared environment's channel list, and rejects
-overlapping `(environment, platform)` pairs. On success the merged
+overlapping `(environment, platform)` pairs. Before writing, it checks
+that the result fits the manifest on every platform. If it doesn't, the
+merge fails with the reason and leaves `conda.lock` as it was. System
+versions such as glibc or CUDA aren't part of this check, because the
+machine that merges can't know them for the others. `conda workspace
+install` checks them. On success the merged
 `conda.lock` is byte-stable with what a single-run
 `conda workspace lock` would produce for the same inputs. `--merge`
 is mutually exclusive with `--environment`, `--platform`,

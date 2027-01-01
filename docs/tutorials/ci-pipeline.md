@@ -293,9 +293,12 @@ This is useful for scheduled jobs that pick up new upstream releases
 - Fragments use different schema versions.
 - The channel list for a shared environment differs between fragments.
 - Two fragments contain the same `(environment, platform)` pair.
+- The result doesn't fit the manifest, for example because a dependency
+  was added after the fragments were written, or because a fragment is for
+  a platform that the manifest no longer has.
 
-The error message names the conflicting fragment. Fix the input
-fragments and re-run the merge.
+The error message names the conflicting fragment or the reason the
+result is out of date. Fix the input fragments and re-run the merge.
 
 ### How do I handle platforms that fail to solve?
 
