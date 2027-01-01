@@ -179,7 +179,7 @@ class ResolvedEnvironment:
         return specs
 
     def virtual_package_overrides(self, platform: str) -> dict[str, str]:
-        """Return ``CONDA_OVERRIDE_*`` env vars that enable a cross-platform solve.
+        """Return ``CONDA_OVERRIDE_*`` env vars for virtual packages in a solve.
 
         Mirrors ``rattler_virtual_packages::VirtualPackages::detect_for_platform``
         from ``rattler``: when we solve for a target that the *host* cannot
@@ -201,11 +201,11 @@ class ResolvedEnvironment:
            ``__osx >= 10.15`` / ``>= 11.0`` for ``osx-64`` / ``osx-arm64``
            cross-compiles, presence-only ``__win`` for win targets).
 
-        ``__cuda`` and ``__archspec`` are *not* seeded — the caller must
-        opt in via ``[system-requirements]`` or ``CONDA_OVERRIDE_*`` if
-        they want those available.  Native solves (target family matches
-        host family) return an empty mapping so byte-for-byte output stays
-        unchanged.
+        ``__cuda`` and ``__archspec`` have no baseline. As in Pixi, a value
+        declared for them in the manifest is used on every host, so machines
+        with and without CUDA produce the same lockfile. An
+        ``override_virtual_packages`` entry in ``.condarc`` wins over it too.
+        When host and target are of the same family, nothing else is returned.
         """
         from conda.base.context import context as conda_context
 
@@ -215,11 +215,15 @@ class ResolvedEnvironment:
                     return fam
             return ""
 
-        target_family = family(platform)
-        if not target_family or family(conda_context.subdir) == target_family:
-            return {}
-
         baseline: dict[str, str] = {}
+        for name in ("cuda", "archspec"):
+            version = self.system_requirement_version(name)
+            if version and name not in conda_context.override_virtual_packages:
+                baseline[f"CONDA_OVERRIDE_{name.upper()}"] = version
+
+        target_family = family(platform)
+        if target_family == family(conda_context.subdir):
+            target_family = ""
         if target_family == "linux":
             baseline["CONDA_OVERRIDE_LINUX"] = (
                 self.system_requirement_version("linux") or "4.18"

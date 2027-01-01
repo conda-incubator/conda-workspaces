@@ -302,6 +302,11 @@ System requirements are added as virtual package constraints
 ensures the solver only picks packages compatible with the declared
 system capabilities.
 
+`conda workspace lock` solves for the declared `cuda` and `archspec` values,
+so you can lock a CUDA environment on a machine without CUDA. If your packages
+need a newer CUDA version, declare that version. Installing the environment
+still requires a machine with the declared CUDA version or newer.
+
 ## Channel priority
 
 The workspace-level `channel-priority` setting overrides conda's global

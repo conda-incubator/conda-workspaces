@@ -422,8 +422,9 @@ mirroring `rattler_virtual_packages::VirtualPackages::detect_for_platform`:
 and a `[system-requirements]` entry for the same virtual package is
 lifted into the baseline override so the record that populates and
 the spec that checks agree on the version. `__cuda` and `__archspec`
-have no automatic baseline. Callers who need them must opt in via
-`[system-requirements]` or `CONDA_OVERRIDE_*`.
+have no automatic baseline. A value declared for them in the manifest is
+used for the solve on every host, including one of the same family as the
+target. Installing still checks the real machine.
 
 Cross-platform solves are fail-fast by default: the first unsatisfiable
 `(environment, platform)` pair raises `SolveError` with the platform

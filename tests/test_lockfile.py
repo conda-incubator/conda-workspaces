@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 import os
 from copy import deepcopy
 from pathlib import Path
@@ -17,6 +18,7 @@ if TYPE_CHECKING:
 
     from tests.conftest import SnapshotTree
 
+from conda.auxlib import NULL
 from conda.base.constants import UpdateModifier
 from conda.base.context import context as conda_context
 from conda.common.serialize.yaml import dump as yaml_dump
@@ -5140,6 +5142,131 @@ def test_virtual_package_overrides_lift_system_requirements(
 
     env = ResolvedEnvironment(name="test", system_requirements=system_requirements)
     assert env.virtual_package_overrides("linux-64") == expected
+
+
+@pytest.fixture
+def machine_without_cuda(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Hide CUDA and any overrides the machine running the tests may have."""
+    for name in ("ARCHSPEC", "CUDA", "GLIBC", "LINUX"):
+        monkeypatch.delenv(f"CONDA_OVERRIDE_{name}", raising=False)
+    monkeypatch.setattr(
+        "conda.plugins.virtual_packages.cuda.cached_cuda_version", lambda: NULL
+    )
+
+
+@pytest.mark.parametrize("host", ["osx-arm64", "linux-64"])
+@pytest.mark.parametrize(
+    ("declared", "expected"),
+    [
+        ({"cuda": "12"}, {"CONDA_OVERRIDE_CUDA": "12"}),
+        ({"__cuda": "12"}, {"CONDA_OVERRIDE_CUDA": "12"}),
+        ({"archspec": "x86_64_v3"}, {"CONDA_OVERRIDE_ARCHSPEC": "x86_64_v3"}),
+    ],
+    ids=["cuda", "dunder-cuda", "archspec"],
+)
+def test_virtual_package_overrides_use_declared_cuda_and_archspec(
+    monkeypatch: pytest.MonkeyPatch,
+    machine_without_cuda: None,
+    host: str,
+    declared: dict[str, str],
+    expected: dict[str, str],
+) -> None:
+    """Declared versions apply on every host, as the host may not have them."""
+    monkeypatch.setattr(conda_context, "_subdir", host)
+
+    undeclared = ResolvedEnvironment(name="test").virtual_package_overrides("linux-64")
+    env = ResolvedEnvironment(name="test", system_requirements=declared)
+    assert env.virtual_package_overrides("linux-64") == undeclared | expected
+
+
+@pytest.mark.parametrize("source", ["environment", "condarc"])
+def test_declared_cuda_keeps_user_override(
+    monkeypatch: pytest.MonkeyPatch,
+    machine_without_cuda: None,
+    source: str,
+) -> None:
+    """A CUDA version the user set for conda wins over the declared one."""
+    if source == "environment":
+        monkeypatch.setenv("CONDA_OVERRIDE_CUDA", "12.4")
+    else:
+        monkeypatch.setattr(
+            conda_context, "_override_virtual_packages", {"cuda": "12.4"}
+        )
+
+    env = ResolvedEnvironment(name="test", system_requirements={"cuda": "12"})
+    with env.scoped_virtual_packages("linux-64"):
+        records = conda_context.plugin_manager.get_virtual_package_records()
+
+    assert [r.version for r in records if r.name == "__cuda"] == ["12.4"]
+
+
+@pytest.mark.parametrize("host", ["osx-arm64", "linux-64"])
+def test_solve_for_platform_with_declared_cuda(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    machine_without_cuda: None,
+    host: str,
+) -> None:
+    """A package that needs the declared CUDA version solves without CUDA."""
+    package = {
+        "name": "gpu-package",
+        "version": "1.0",
+        "build": "0",
+        "build_number": 0,
+        "depends": ["__cuda >=12"],
+        "subdir": "linux-64",
+        "sha256": "a" * 64,
+    }
+    for subdir, packages in (
+        ("linux-64", {"gpu-package-1.0-0.conda": package}),
+        ("noarch", {}),
+    ):
+        repodata = {"info": {"subdir": subdir}, "packages.conda": packages}
+        (tmp_path / "channel" / subdir).mkdir(parents=True)
+        (tmp_path / "channel" / subdir / "repodata.json").write_text(
+            json.dumps(repodata)
+        )
+    monkeypatch.setattr(conda_context, "_subdir", host)
+    env = ResolvedEnvironment(
+        name="test",
+        channels=[Channel((tmp_path / "channel").as_uri())],
+        conda_dependencies={"gpu-package": MatchSpec("gpu-package")},
+        system_requirements={"cuda": "12"},
+    )
+
+    records = env.solve_for_platform("linux-64", prefix=tmp_path / "prefix")
+
+    assert [record.name for record in records] == ["gpu-package"]
+    assert "CONDA_OVERRIDE_CUDA" not in os.environ
+
+
+def test_lockfile_install_checks_declared_cuda_on_this_machine(
+    workspace_ctx_factory: Callable[..., WorkspaceContext],
+    monkeypatch: pytest.MonkeyPatch,
+    machine_without_cuda: None,
+) -> None:
+    """A lockfile that is current for the declared CUDA still needs real CUDA."""
+    ctx = workspace_ctx_factory()
+    ctx.config.platform_system_requirements = {"linux-64": {"cuda": "12"}}
+    monkeypatch.setattr(conda_context, "_native_subdir", lambda: "linux-64")
+    monkeypatch.setattr("conda.misc.get_package_records_from_explicit", lambda urls: [])
+    data = {
+        "version": 1,
+        "environments": {
+            "default": {
+                "channels": [{"url": "https://conda.anaconda.org/conda-forge"}],
+                "packages": {"linux-64": []},
+            }
+        },
+        "packages": [],
+    }
+
+    status = check_lockfile_satisfiability(ctx.config, data, "linux-64")
+    assert status.status == LockfileStatus.UP_TO_DATE, status.reason
+    with pytest.raises(CondaWorkspacesError, match="does not satisfy __cuda"):
+        LockfileInstallPlan.prepare(
+            ctx, "default", platform="linux-64", lockfile_data=data
+        )
 
 
 @pytest.mark.parametrize(

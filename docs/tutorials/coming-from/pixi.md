@@ -213,9 +213,11 @@ cuda = "12.0"
 
 A `[system-requirements]` version sets the baseline override so the
 solver's `__<pkg> >=<version>` spec matches the virtual package record.
-`__cuda` and `__archspec` are not auto-seeded. Set them through
-`[system-requirements]` or `CONDA_OVERRIDE_*` when you need them. The
-`[system-requirements]` manifest form is shared with pixi. `CONDA_OVERRIDE_*` is conda-specific.
+`__cuda` and `__archspec` have no default. Declare them in a platform entry
+or in `[system-requirements]`, and `conda workspace lock` solves for the
+declared value on any machine, with or without CUDA, as pixi does. Installing
+still checks the real machine. `CONDA_OVERRIDE_*` takes precedence over the
+declared value and is conda-specific.
 
 ## What's not supported
 
