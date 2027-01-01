@@ -310,10 +310,9 @@ conda workspace lock --skip-unsolvable --output conda.lock.solvable
 ```
 
 Skipped platforms are reported as warnings. The explicit fragment
-covers only the platforms that solved successfully. Merge it with
-fragments covering the remaining required pairs before using it as
-the canonical lock. CI jobs for skipped platforms will fail at
-install time with `LockfileNotFoundError`.
+covers only the platforms that solved successfully. Merging it keeps the
+skipped platforms from the existing `conda.lock` if they still fit the
+manifest. Otherwise the merge fails until fragments cover them too.
 
 ### How do I manage disk space on long-lived CI runners?
 
