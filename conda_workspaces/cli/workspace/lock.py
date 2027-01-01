@@ -62,7 +62,7 @@ def execute_lock(args: argparse.Namespace, *, console: Console | None = None) ->
             console.print(f"[bold cyan]Updated[/bold cyan] {label}")
             return 0
         changes = lockfile_changes(ctx, path, rendered[0])
-        args.json_result = {"changes": changes or []}
+        args.json_result = {"up_to_date": changes is None, "changes": changes or []}
         if changes is None:
             console.print(f"{label} is up to date")
             return 0

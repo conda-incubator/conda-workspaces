@@ -752,6 +752,7 @@ def test_lock_dry_run_reports_changes(
     assert execute_workspace(args) == 0
     assert json.loads(capsys.readouterr().out) == {
         "success": True,
+        "up_to_date": not expected,
         "changes": [
             {
                 "environment": "default",
@@ -787,9 +788,11 @@ def test_lock_dry_run_replaces_unusable_or_different_lock(
     monkeypatch.chdir(pixi_workspace)
     (pixi_workspace / "conda.lock").write_text(existing, encoding="utf-8")
 
-    assert execute_lock(make_args(_DEFAULTS, dry_run=True)) == 0
+    args = make_args(_DEFAULTS, dry_run=True)
+    assert execute_lock(args) == 0
 
     assert "Would update conda.lock" in capsys.readouterr().out
+    assert args.json_result == {"up_to_date": False, "changes": []}
 
 
 def test_lock_progress_does_not_emit_terminal_controls(

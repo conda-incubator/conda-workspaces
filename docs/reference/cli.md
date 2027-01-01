@@ -26,6 +26,7 @@ the lockfile, one entry per environment, platform and package:
 ```json
 {
   "success": true,
+  "up_to_date": false,
   "changes": [
     {
       "environment": "default",
@@ -39,9 +40,9 @@ the lockfile, one entry per environment, platform and package:
 ```
 
 `old` is `null` for an added package and `new` is `null` for a removed one.
-`changes` is empty if the packages stay the same. It doesn't cover other parts
-of the lockfile, such as channel lists and hashes. With `--output`, the
-comparison is with the file at that path.
+`changes` only covers packages, so it is also empty if just a channel list or a
+hash would change. `up_to_date` is `true` only if the whole lockfile would stay
+the same. With `--output`, the comparison is with the file at that path.
 
 Query and export commands return command-specific data. `quickstart`
 returns its workspace, environment, manifest, added specs, and shell
