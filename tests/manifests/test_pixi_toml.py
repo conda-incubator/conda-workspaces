@@ -194,6 +194,43 @@ platforms = ["linux-64-cuda-12-0", "jetson-nano"]
 
 
 @pytest.mark.parametrize(
+    ("cuda", "name", "requirements"),
+    [
+        (
+            '{ driver = "12.0", arch = "8.6" }',
+            "linux-64-cuda-12-0-cuda-arch-8-6",
+            {"cuda": "12.0", "__cuda_arch": "8.6"},
+        ),
+        ('{ driver = "12.0" }', "linux-64-cuda-12-0", {"cuda": "12.0"}),
+    ],
+    ids=["driver-and-arch", "driver"],
+)
+def test_parse_rich_platform_cuda_table(
+    tmp_path: Path, cuda: str, name: str, requirements: dict[str, str]
+) -> None:
+    path = tmp_path / "pixi.toml"
+    path.write_text(
+        f"""\
+[workspace]
+name = "cuda-table-test"
+channels = ["conda-forge"]
+platforms = [{{ subdir = "linux-64", cuda = {cuda} }}]
+""",
+        encoding="utf-8",
+    )
+    parser = PixiTomlParser()
+
+    config = parser.parse(path)
+
+    assert config.platform_system_requirements == {name: requirements}
+    assert parser.parse_workspace_platforms(config.platforms_for_toml(), path) == (
+        [name],
+        {name: "linux-64"},
+        {name: requirements},
+    )
+
+
+@pytest.mark.parametrize(
     ("platform_entries", "match"),
     [
         pytest.param(
@@ -225,6 +262,36 @@ platforms = ["linux-64-cuda-12-0", "jetson-nano"]
             '  { subdir = "linux-64", platform = "linux-64" },',
             "cannot set both `subdir` and `platform`",
             id="subdir-and-platform",
+        ),
+        pytest.param(
+            '  { subdir = "linux-64", cuda = { arch = "8.6" } },',
+            "`cuda` table must set `driver`",
+            id="cuda-arch-only",
+        ),
+        pytest.param(
+            '  { subdir = "linux-64", cuda = {} },',
+            "`cuda` table must set `driver`",
+            id="cuda-empty",
+        ),
+        pytest.param(
+            '  { subdir = "linux-64", cuda = { driver = "12.0", drivers = "x" } },',
+            "`cuda` table must set `driver`",
+            id="cuda-unknown-key",
+        ),
+        pytest.param(
+            '  { subdir = "linux-64", cuda = { driver = 12.0 } },',
+            "`cuda` table must set `driver`",
+            id="cuda-number",
+        ),
+        pytest.param(
+            '  { subdir = "linux-64", amdgpu = true },',
+            "`amdgpu` is not supported",
+            id="amdgpu-true",
+        ),
+        pytest.param(
+            '  { subdir = "linux-64", amdgpu = "gfx90a" },',
+            "`amdgpu` is not supported",
+            id="amdgpu-target",
         ),
     ],
 )

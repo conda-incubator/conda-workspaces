@@ -672,11 +672,34 @@ def test_v1_schema_envs_dir_matches_runtime(
         ({"name": "linux-64"}, True),
         ({"subdir": "linux-64", "platform": "linux-64"}, False),
         ({"cuda": "12"}, False),
+        ({"subdir": "linux-64", "cuda": "12"}, True),
+        ({"subdir": "linux-64", "cuda": {"driver": "12"}}, True),
+        ({"subdir": "linux-64", "cuda": {"driver": "12", "arch": "8.6"}}, True),
+        ({"subdir": "linux-64", "cuda": {"arch": "8.6"}}, False),
+        ({"subdir": "linux-64", "cuda": {"driver": "12", "drivers": "x"}}, False),
+        ({"subdir": "linux-64", "cuda": {"driver": 12}}, False),
+        ({"subdir": "linux-64", "amdgpu": True}, False),
+        ({"subdir": "linux-64", "amdgpu": "gfx90a"}, False),
     ],
-    ids=["subdir", "named-subdir", "platform", "name", "both-keys", "neither-key"],
+    ids=[
+        "subdir",
+        "named-subdir",
+        "platform",
+        "name",
+        "both-keys",
+        "neither-key",
+        "cuda",
+        "cuda-driver",
+        "cuda-driver-and-arch",
+        "cuda-arch-only",
+        "cuda-unknown-key",
+        "cuda-number",
+        "amdgpu-true",
+        "amdgpu-target",
+    ],
 )
 def test_v1_schema_platform_keys_match_runtime(
-    tmp_path: Path, entry: dict[str, str], valid: bool
+    tmp_path: Path, entry: dict[str, object], valid: bool
 ) -> None:
     schema_path = Path(__file__).parents[2] / "schema" / "conda-toml-1.schema.json"
     schema = json.loads(schema_path.read_text(encoding="utf-8"))
@@ -689,7 +712,7 @@ def test_v1_schema_platform_keys_match_runtime(
         runtime_valid = True
 
     assert (
-        entry.keys() <= definition["properties"].keys()
+        schema_accepts(schema["$defs"], definition, entry)
         and any(entry.keys() >= set(o["required"]) for o in definition["anyOf"])
         and not entry.keys() >= set(definition["not"]["required"])
     ) is valid

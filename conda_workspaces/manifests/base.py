@@ -495,7 +495,8 @@ class ManifestParser(ABC):
         add virtual package requirements and optional Pixi rich-platform
         names, e.g. ``{ name = "linux-64-cuda", subdir = "linux-64",
         cuda = "12" }``.  ``platform`` is Pixi's deprecated alias for
-        ``subdir``.  The returned platform list contains the
+        ``subdir``.  ``cuda = { driver = "12.0", arch = "8.6" }`` declares
+        ``__cuda`` and ``__cuda_arch``.  The returned platform list contains the
         declared names used by features and lockfiles; ``platform_subdirs``
         records the concrete conda subdir each name solves against.
         """
@@ -540,12 +541,33 @@ class ManifestParser(ABC):
                     path,
                     "Rich platform entries must set `subdir` or `name`.",
                 )
+            if "amdgpu" in item:
+                raise WorkspaceParseError(
+                    path,
+                    "`amdgpu` is not supported in rich platform entries, because "
+                    "conda cannot provide the `__amdgpu` virtual package.",
+                )
             requirements = {
                 key: value
                 for key, value in item.items()
                 if key in self.rich_platform_system_requirement_keys
                 or str(key).startswith("__")
             }
+            cuda = requirements.get("cuda")
+            if isinstance(cuda, dict):
+                if (
+                    "driver" not in cuda
+                    or cuda.keys() - {"driver", "arch"}
+                    or not all(isinstance(value, str) for value in cuda.values())
+                ):
+                    raise WorkspaceParseError(
+                        path,
+                        "A `cuda` table must set `driver` and can only add `arch`, "
+                        "both as strings.",
+                    )
+                requirements["cuda"] = cuda["driver"]
+                if "arch" in cuda:
+                    requirements["__cuda_arch"] = cuda["arch"]
             parsed_requirements = self.parse_system_requirements(requirements)
 
             if raw_subdir is None:

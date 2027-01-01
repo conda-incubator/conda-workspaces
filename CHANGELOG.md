@@ -64,6 +64,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
   `[[workspace.platforms]]` table. conda-workspaces 0.14.1 and earlier, and pixi
   0.84 and earlier, can't read `subdir`. If you still use them, change it back to
   `platform`.
+- `amdgpu` in a `[workspace].platforms` table is now an error. It used to be
+  ignored, so the platform was locked without its AMD GPU requirement. conda
+  can't provide the `__amdgpu` virtual package that it stands for.
 - Task dependencies now run in the order `depends-on` lists them. They used to
   run alphabetically, so `depends-on = ["test", "lint"]` ran `lint` first. To
   keep that order, write `depends-on = ["lint", "test"]`. If `test` needs `lint`
@@ -74,6 +77,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 - Accept `subdir` in `[workspace].platforms` tables, the key that pixi's
   documentation uses. Manifests with it failed to load. `platform` still works,
   but an entry that sets both is an error, as in pixi.
+- Read `cuda = { driver = "12.0", arch = "8.6" }` in `[workspace].platforms`
+  tables. The whole table was used as the CUDA version. To solve with `arch`,
+  conda needs the `nvidia-virtual-packages` plugin.
 - Accept PyPI extras in any spelling, such as `TOML` or `Foo_Bar`, instead of
   failing with "Invalid extras names".
 - Install PyPI dependencies that accept any version, such as `six = "*"`. They

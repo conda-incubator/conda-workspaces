@@ -163,7 +163,25 @@
           "type": "string"
         },
         "cuda": {
-          "type": "string"
+          "description": "CUDA driver version, or a table that also declares the compute capability (`__cuda_arch`) as `arch`.",
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "driver": {
+                  "type": "string"
+                },
+                "arch": {
+                  "type": "string"
+                }
+              },
+              "required": ["driver"],
+              "additionalProperties": false
+            }
+          ]
         },
         "glibc": {
           "type": "string"

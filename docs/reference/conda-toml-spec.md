@@ -12,6 +12,7 @@ format names and aliases](format-aliases.md).
 
 [schema]: https://github.com/conda-incubator/conda-workspaces/blob/main/schema/conda-toml-1.schema.json
 [ceps]: https://conda.org/learn/ceps/
+[nvidia-virtual-packages]: https://github.com/conda-incubator/nvidia-virtual-packages
 
 ## Status
 
@@ -147,6 +148,17 @@ validation.
 
 `platform` is a deprecated alias for `subdir`, as in Pixi. An entry that
 sets both keys is invalid, even if their values match.
+
+`cuda` also accepts a table. `cuda = { driver = "12.0", arch = "8.6" }`
+declares the driver version as `__cuda` and the compute capability as
+`__cuda_arch`. `arch` is optional, `driver` is not. conda has no
+`__cuda_arch` of its own, so solving with `arch` needs the
+[nvidia-virtual-packages][nvidia-virtual-packages] plugin, installed next to
+conda. On a machine without a matching GPU, also set `CONDA_OVERRIDE_CUDA` and
+`CONDA_OVERRIDE_CUDA_ARCH`.
+
+Pixi's `amdgpu` key is an error, because conda can't provide the `__amdgpu` and
+`__amdgpu_arch` virtual packages.
 
 ### `[workspace.archive]`
 

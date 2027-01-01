@@ -223,6 +223,8 @@ Some pixi-only concepts don't apply to conda-workspaces:
 
 - `[package]` / pixi-build: use conda-build instead
 - `[host-dependencies]` / `[build-dependencies]`: part of pixi-build
+- `amdgpu` in `[workspace].platforms`: conda can't provide the `__amdgpu`
+  virtual package
 - `deno_task_shell`: conda-workspaces uses native platform shells
 - `solve-group`: accepted for compatibility but has no effect (conda's
   solver operates on a single environment at a time)
