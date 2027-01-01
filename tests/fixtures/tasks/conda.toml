@@ -10,6 +10,10 @@ jq = "*"
 [environments]
 tools = ["tools"]
 
+# Conda stores these in a file that only the installing user can read.
+[activation.env]
+GREETING = "hello"
+
 [tasks.prepare]
 cmd = "jq -n '\"prepared\"' > /tmp/prepared"
 inputs = ["conda.toml"]
@@ -17,5 +21,5 @@ outputs = ["/tmp/prepared"]
 
 [tasks.start]
 args = ["message", { arg = "then", default = "true" }]
-cmd = ["sh", "-c", 'cat /tmp/prepared; echo "$0"; eval "$1"', "{{ message }}", "{{ then }}"]
+cmd = ["sh", "-c", 'cat /tmp/prepared && echo "$0" && eval "$1"', "{{ message }}", "{{ then }}"]
 depends-on = [{ task = "prepare", environment = "tools" }]

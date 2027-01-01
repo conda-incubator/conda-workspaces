@@ -516,6 +516,11 @@ class WorkspaceImage:
                 "RUN " + json.dumps([*install, "--download-only"]),
                 "RUN --network=none " + json.dumps(install),
             ]
+            if self.task:
+                # Activation runs as the user of the container, who can be anyone.
+                installs.append(
+                    "RUN " + json.dumps(["chmod", "-R", "a+rX", target.prefix])
+                )
         bootstrap = [
             "/opt/conda/bin/conda",
             "install",

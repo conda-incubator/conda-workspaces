@@ -38,6 +38,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
   (#186)
 - Build workspace images for CUDA on machines without a GPU. They use the `cuda`
   version from the manifest. (#187)
+- Start a workspace image with a task, using `conda workspace image --task NAME`. The
+  image contains every environment that the task and its dependencies use. (#171)
 
 ### Changed
 

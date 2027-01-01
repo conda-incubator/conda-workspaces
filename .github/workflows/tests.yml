@@ -122,6 +122,24 @@ jobs:
             --platform linux-64 --builder ci -t gpu --load -- env
           cuda=$(docker run --rm gpu | grep CUDA)
           test "$cuda" = "NVIDIA_REQUIRE_CUDA=cuda>=12.4"
+      - name: Build an image that starts with a task
+        working-directory: tests/fixtures/tasks
+        run: |
+          pixi run -e dev python -m conda workspace lock
+          pixi run -e dev python -m conda workspace image --task start \
+            --platform linux-64 --builder ci -t task --load
+          docker run --rm --network none --user 1000 --read-only --tmpfs /tmp task --flag |
+            grep -Fx -- --flag
+
+          code=0
+          docker run --rm task message "exit 3" || code=$?
+          test $code = 3
+
+          docker run -d --name stop task message \
+            'trap "echo cleaned up" TERM; echo waiting; sleep 60 & wait'
+          timeout 30 sh -c 'until docker logs stop | grep -x waiting; do sleep 1; done'
+          docker stop stop
+          docker logs stop | grep -x "cleaned up"
       - name: Run the example in Apptainer
         working-directory: examples/container
         run: |

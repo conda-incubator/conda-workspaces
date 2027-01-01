@@ -1276,6 +1276,14 @@ def task_image(
         ),
         (
             (
+                '[tasks.prepare]\ncmd = "true"\ndefault-environment = "two"\n'
+                '[tasks.check]\ncmd = "true"\ndepends-on = ["prepare"]'
+            ),
+            "one",
+            ["one"],
+        ),
+        (
+            (
                 '[tasks]\ncheck = "true"\n[target.linux-64.tasks.check]\ncmd = "true"\n'
                 'default-environment = "one"\n[target.osx-arm64.tasks.check]\n'
                 'cmd = "true"\ndefault-environment = "two"'
@@ -1290,6 +1298,7 @@ def task_image(
         "override",
         "dependency",
         "dependency-default",
+        "override-dependency-default",
         "image-platform",
     ],
 )
@@ -1344,6 +1353,9 @@ def test_image_starts_with_a_task(
     )
     assert "CMD []" in final
     assert 'COPY --from=build ["/opt/conda", "/opt/conda"]' in final
+    prefix = f"/workspaces/image-test/.conda/envs/{environment or 'default'}"
+    assert f'RUN ["chmod", "-R", "a+rX", "{prefix}"]' in image.recipe().splitlines()
+    assert '"/workspaces/image-test", "/opt/conda"]' in image.recipe()
     # Another environment's programs must not stand in for missing ones.
     assert not [line for line in final if line.startswith("ENV PATH")]
 
@@ -1367,6 +1379,24 @@ def test_image_starts_with_a_task(
         ('[tasks.check]\ncmd = "true"\ncwd = "/tmp"', {}, "outside the workspace"),
         ('[tasks]\ncheck = "true"', {"command": ("app",)}, "either --task or"),
         ('[tasks]\ncheck = "true"', {"environment": "missing"}, "'missing'"),
+        (
+            (
+                '[tasks]\nprepare = "true"\n[tasks.check]\ncmd = "true"\n'
+                'depends-on = [{ task = "prepare", environment = "new" }]\n'
+                '[feature.new.dependencies]\npython = "*"'
+            ),
+            {},
+            "does not satisfy manifest",
+        ),
+        (
+            (
+                '[tasks]\nprepare = "true"\n[tasks.check]\ncmd = "true"\n'
+                'depends-on = [{ task = "prepare", environment = "new" }]\n'
+                '[feature.new.activation]\nscripts = ["missing.sh"]'
+            ),
+            {},
+            "activation scripts must be regular files",
+        ),
     ],
     ids=[
         "unknown",
@@ -1377,6 +1407,8 @@ def test_image_starts_with_a_task(
         "absolute-directory",
         "command",
         "unknown-environment",
+        "dependency-not-locked",
+        "dependency-script-missing",
     ],
 )
 def test_image_rejects_tasks_that_cannot_run_in_it(
