@@ -763,6 +763,7 @@ class WorkspaceConfig:
     }
     rich_platform_name_order: ClassVar[tuple[str, ...]] = (
         "cuda",
+        "amdgpu",
         "archspec",
         "glibc",
         "linux",

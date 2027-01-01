@@ -64,9 +64,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
   `[[workspace.platforms]]` table. conda-workspaces 0.14.1 and earlier, and pixi
   0.84 and earlier, can't read `subdir`. If you still use them, change it back to
   `platform`.
-- `amdgpu` in a `[workspace].platforms` table is now an error. It used to be
-  ignored, so the platform was locked without its AMD GPU requirement. conda
-  can't provide the `__amdgpu` virtual package that it stands for.
 - Unknown keys in `[workspace].platforms` tables are now an error, as in pixi.
   They used to be ignored, so a typo such as `cdua = "12"` locked the platform
   without CUDA. Correct or remove the key. A virtual package without a key of
@@ -85,6 +82,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 - Read `cuda = { driver = "12.0", arch = "8.6" }` in `[workspace].platforms`
   tables. The whole table was used as the CUDA version. To solve with `arch`,
   conda needs the `nvidia-virtual-packages` plugin.
+- Read `amdgpu = true` and `amdgpu = "gfx90a"` in `[workspace].platforms`
+  tables. The key was ignored, so the platform was locked without its AMD GPU
+  requirement. To solve such a platform, conda needs a plugin that provides
+  `__amdgpu`. We don't know of one yet, so locking it fails until then.
 - Keep `libc = { family = "musl", version = "1.2" }` in `[workspace].platforms`
   tables when `conda workspace import` writes them. It was written under a key
   that was ignored when the manifest was loaded.

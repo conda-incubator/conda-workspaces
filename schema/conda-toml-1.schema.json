@@ -183,6 +183,18 @@
             }
           ]
         },
+        "amdgpu": {
+          "description": "`true` for any AMD GPU (`__amdgpu`), or an AMDGPU target name such as `gfx90a` to also declare its ISA version (`__amdgpu_arch`).",
+          "oneOf": [
+            {
+              "const": true
+            },
+            {
+              "type": "string",
+              "pattern": "^gfx[0-9]+[0-9a-fA-F]{2}$"
+            }
+          ]
+        },
         "glibc": {
           "type": "string"
         },

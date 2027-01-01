@@ -44,6 +44,8 @@ from ..paths import (
 )
 
 _PYPI_NAME_TAIL_RE = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*)(.*)$")
+# Decimal major version, then one hex digit each for the minor version and stepping.
+AMDGPU_TARGET_RE = re.compile(r"gfx([0-9]+)([0-9a-fA-F])([0-9a-fA-F])")
 MATCH_SPEC_FIELD_ALIASES: dict[str, str] = {
     "version": "version",
     "build": "build",
@@ -205,6 +207,7 @@ class ManifestParser(ABC):
     #: ``("conda",)`` for ``conda-toml``).  Empty tuple is fine.
     exporter_aliases: ClassVar[tuple[str, ...]] = ()
     rich_platform_system_requirement_keys: ClassVar[set[str]] = {
+        "amdgpu",
         "archspec",
         "cuda",
         "glibc",
@@ -498,7 +501,9 @@ class ManifestParser(ABC):
         names, e.g. ``{ name = "linux-64-cuda", subdir = "linux-64",
         cuda = "12" }``.  ``platform`` is Pixi's deprecated alias for
         ``subdir``.  ``cuda = { driver = "12.0", arch = "8.6" }`` declares
-        ``__cuda`` and ``__cuda_arch``.  The returned platform list contains the
+        ``__cuda`` and ``__cuda_arch``.  ``amdgpu = "gfx90a"`` declares
+        ``__amdgpu`` and ``__amdgpu_arch``, and ``amdgpu = true`` only the
+        first.  The returned platform list contains the
         declared names used by features and lockfiles; ``platform_subdirs``
         records the concrete conda subdir each name solves against.
         """
@@ -543,12 +548,6 @@ class ManifestParser(ABC):
                     path,
                     "Rich platform entries must set `subdir` or `name`.",
                 )
-            if "amdgpu" in item:
-                raise WorkspaceParseError(
-                    path,
-                    "`amdgpu` is not supported in rich platform entries, because "
-                    "conda cannot provide the `__amdgpu` virtual package.",
-                )
             parsed_requirements: dict[str, str] = {}
             for key, value in item.items():
                 if key in ("name", "subdir", "platform"):
@@ -577,6 +576,20 @@ class ManifestParser(ABC):
                     requirements = {"cuda": value["driver"]}
                     if "arch" in value:
                         requirements["__cuda_arch"] = value["arch"]
+                elif key == "amdgpu":
+                    target = AMDGPU_TARGET_RE.fullmatch(str(value))
+                    if value is not True and target is None:
+                        raise WorkspaceParseError(
+                            path,
+                            "`amdgpu` must be `true` or an AMDGPU target name, such as "
+                            '"gfx90a".',
+                        )
+                    requirements = {"__amdgpu": "0"}
+                    if target is not None:
+                        major, minor, stepping = target.groups()
+                        requirements["__amdgpu_arch"] = (
+                            f"{int(major)}.{int(minor, 16)}.{int(stepping, 16)}"
+                        )
                 parsed = self.parse_system_requirements(requirements)
                 for requirement, version in parsed.items():
                     bare_name = requirement.removeprefix("__")
