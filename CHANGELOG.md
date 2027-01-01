@@ -67,6 +67,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 - `amdgpu` in a `[workspace].platforms` table is now an error. It used to be
   ignored, so the platform was locked without its AMD GPU requirement. conda
   can't provide the `__amdgpu` virtual package that it stands for.
+- Unknown keys in `[workspace].platforms` tables are now an error, as in pixi.
+  They used to be ignored, so a typo such as `cdua = "12"` locked the platform
+  without CUDA. Correct or remove the key. A virtual package without a key of
+  its own needs a `__` prefix, such as `__cuda_arch`. Setting the same virtual
+  package twice, for example with `cuda` and `__cuda`, is now an error too.
 - Task dependencies now run in the order `depends-on` lists them. They used to
   run alphabetically, so `depends-on = ["test", "lint"]` ran `lint` first. To
   keep that order, write `depends-on = ["lint", "test"]`. If `test` needs `lint`
@@ -80,6 +85,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 - Read `cuda = { driver = "12.0", arch = "8.6" }` in `[workspace].platforms`
   tables. The whole table was used as the CUDA version. To solve with `arch`,
   conda needs the `nvidia-virtual-packages` plugin.
+- Keep `libc = { family = "musl", version = "1.2" }` in `[workspace].platforms`
+  tables when `conda workspace import` writes them. It was written under a key
+  that was ignored when the manifest was loaded.
 - Accept PyPI extras in any spelling, such as `TOML` or `Foo_Bar`, instead of
   failing with "Invalid extras names".
 - Install PyPI dependencies that accept any version, such as `six = "*"`. They

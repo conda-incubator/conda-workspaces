@@ -194,27 +194,32 @@ platforms = ["linux-64-cuda-12-0", "jetson-nano"]
 
 
 @pytest.mark.parametrize(
-    ("cuda", "name", "requirements"),
+    ("requirement", "name", "requirements"),
     [
         (
-            '{ driver = "12.0", arch = "8.6" }',
+            'cuda = { driver = "12.0", arch = "8.6" }',
             "linux-64-cuda-12-0-cuda-arch-8-6",
             {"cuda": "12.0", "__cuda_arch": "8.6"},
         ),
-        ('{ driver = "12.0" }', "linux-64-cuda-12-0", {"cuda": "12.0"}),
+        ('cuda = { driver = "12.0" }', "linux-64-cuda-12-0", {"cuda": "12.0"}),
+        (
+            'libc = { family = "musl", version = "1.2" }',
+            "linux-64-musl-1-2",
+            {"__musl": "1.2"},
+        ),
     ],
-    ids=["driver-and-arch", "driver"],
+    ids=["cuda-driver-and-arch", "cuda-driver", "libc-musl"],
 )
-def test_parse_rich_platform_cuda_table(
-    tmp_path: Path, cuda: str, name: str, requirements: dict[str, str]
+def test_parse_rich_platform_requirement_tables(
+    tmp_path: Path, requirement: str, name: str, requirements: dict[str, str]
 ) -> None:
     path = tmp_path / "pixi.toml"
     path.write_text(
         f"""\
 [workspace]
-name = "cuda-table-test"
+name = "requirement-table-test"
 channels = ["conda-forge"]
-platforms = [{{ subdir = "linux-64", cuda = {cuda} }}]
+platforms = [{{ subdir = "linux-64", {requirement} }}]
 """,
         encoding="utf-8",
     )
@@ -292,6 +297,27 @@ platforms = [{{ subdir = "linux-64", cuda = {cuda} }}]
             '  { subdir = "linux-64", amdgpu = "gfx90a" },',
             "`amdgpu` is not supported",
             id="amdgpu-target",
+        ),
+        pytest.param(
+            '  { subdir = "linux-64", cdua = "12.0" },',
+            "Unknown key `cdua`",
+            id="unknown-key",
+        ),
+        pytest.param(
+            '  { subdir = "linux-64", cuda = "12.0", __cuda = "13.0" },',
+            "declares `__cuda` more than once",
+            id="duplicate-raw-key",
+        ),
+        pytest.param(
+            '  { subdir = "linux-64", glibc = "2.28", libc = "2.34" },',
+            "declares `__glibc` more than once",
+            id="duplicate-alias",
+        ),
+        pytest.param(
+            '  { subdir = "linux-64", __cuda_arch = "9.0", '
+            'cuda = { driver = "12.0", arch = "8.6" } },',
+            "declares `__cuda_arch` more than once",
+            id="duplicate-cuda-arch",
         ),
     ],
 )

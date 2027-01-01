@@ -477,6 +477,8 @@ class ManifestParser(ABC):
                 family = str(raw_value.get("family", "glibc"))
                 version = raw_value.get("version")
                 bare_name = self.system_requirement_aliases.get(family, family)
+                # Platform entries have no key for other families, such as musl.
+                prefixed = prefixed or bare_name != "glibc"
                 raw_value = "" if version is None else version
             else:
                 bare_name = self.system_requirement_aliases.get(bare_name, bare_name)
@@ -547,28 +549,44 @@ class ManifestParser(ABC):
                     "`amdgpu` is not supported in rich platform entries, because "
                     "conda cannot provide the `__amdgpu` virtual package.",
                 )
-            requirements = {
-                key: value
-                for key, value in item.items()
-                if key in self.rich_platform_system_requirement_keys
-                or str(key).startswith("__")
-            }
-            cuda = requirements.get("cuda")
-            if isinstance(cuda, dict):
+            parsed_requirements: dict[str, str] = {}
+            for key, value in item.items():
+                if key in ("name", "subdir", "platform"):
+                    continue
                 if (
-                    "driver" not in cuda
-                    or cuda.keys() - {"driver", "arch"}
-                    or not all(isinstance(value, str) for value in cuda.values())
+                    key not in self.rich_platform_system_requirement_keys
+                    and not key.startswith("__")
                 ):
                     raise WorkspaceParseError(
                         path,
-                        "A `cuda` table must set `driver` and can only add `arch`, "
-                        "both as strings.",
+                        f"Unknown key `{key}` in a rich platform entry. Virtual "
+                        "packages without a key of their own need a `__` prefix.",
                     )
-                requirements["cuda"] = cuda["driver"]
-                if "arch" in cuda:
-                    requirements["__cuda_arch"] = cuda["arch"]
-            parsed_requirements = self.parse_system_requirements(requirements)
+                requirements = {key: value}
+                if key == "cuda" and isinstance(value, dict):
+                    if (
+                        "driver" not in value
+                        or value.keys() - {"driver", "arch"}
+                        or not all(isinstance(entry, str) for entry in value.values())
+                    ):
+                        raise WorkspaceParseError(
+                            path,
+                            "A `cuda` table must set `driver` and can only add `arch`, "
+                            "both as strings.",
+                        )
+                    requirements = {"cuda": value["driver"]}
+                    if "arch" in value:
+                        requirements["__cuda_arch"] = value["arch"]
+                parsed = self.parse_system_requirements(requirements)
+                for requirement, version in parsed.items():
+                    bare_name = requirement.removeprefix("__")
+                    if {bare_name, f"__{bare_name}"} & parsed_requirements.keys():
+                        raise WorkspaceParseError(
+                            path,
+                            f"A rich platform entry declares `__{bare_name}` more "
+                            "than once.",
+                        )
+                    parsed_requirements[requirement] = version
 
             if raw_subdir is None:
                 subdir = str(raw_name)

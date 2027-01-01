@@ -160,6 +160,9 @@ conda. On a machine without a matching GPU, also set `CONDA_OVERRIDE_CUDA` and
 Pixi's `amdgpu` key is an error, because conda can't provide the `__amdgpu` and
 `__amdgpu_arch` virtual packages.
 
+Any other key is an error, and so is setting the same virtual package twice, for
+example with `cuda` and `__cuda` or with `glibc` and `libc`.
+
 ### `[workspace.archive]`
 
 Archive settings used by `conda workspace archive`.

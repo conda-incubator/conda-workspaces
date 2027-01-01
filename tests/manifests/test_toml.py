@@ -680,6 +680,7 @@ def test_v1_schema_envs_dir_matches_runtime(
         ({"subdir": "linux-64", "cuda": {"driver": 12}}, False),
         ({"subdir": "linux-64", "amdgpu": True}, False),
         ({"subdir": "linux-64", "amdgpu": "gfx90a"}, False),
+        ({"subdir": "linux-64", "cdua": "12"}, False),
     ],
     ids=[
         "subdir",
@@ -696,6 +697,7 @@ def test_v1_schema_envs_dir_matches_runtime(
         "cuda-number",
         "amdgpu-true",
         "amdgpu-target",
+        "unknown-key",
     ],
 )
 def test_v1_schema_platform_keys_match_runtime(
