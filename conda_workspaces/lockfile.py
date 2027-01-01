@@ -2441,11 +2441,13 @@ def render_lockfile(
                         finally:
                             delete_prefix_from_linked_data(prefix)
                 except SolveError as exc:
+                    # The solver only knows the subdir, not the declared name.
+                    error = SolveError(name, exc.reason, platform=target)
                     if update_targets is not None or not skip_unsolvable:
-                        raise
-                    failures.append(exc)
+                        raise error from exc
+                    failures.append(error)
                     if on_skip is not None:
-                        on_skip(name, target, exc)
+                        on_skip(name, target, error)
                     continue
                 envs.append(
                     _SolvedEnvironment(

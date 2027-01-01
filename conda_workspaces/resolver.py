@@ -317,13 +317,13 @@ class ResolvedEnvironment:
         in the manifest and the baseline record agree.
 
         Raises :class:`~conda_workspaces.exceptions.SolveError` when
-        the solver cannot satisfy the specs or no backend is
-        registered.
+        the solver cannot satisfy the specs, a package is missing from
+        the channels or no backend is registered.
         """
         from conda.base.constants import UpdateModifier
         from conda.base.context import context as conda_context
         from conda.common.io import captured
-        from conda.exceptions import UnsatisfiableError
+        from conda.exceptions import PackagesNotFoundError, UnsatisfiableError
 
         from .envs import (
             _build_pypi_specs,
@@ -390,7 +390,10 @@ class ResolvedEnvironment:
                         )
                     )
                 return list(solver.solve_final_state(prune=True))
-            except (UnsatisfiableError, SystemExit) as exc:
+            except (PackagesNotFoundError, UnsatisfiableError, SystemExit) as exc:
+                # Offline, the package may only be missing from the cache.
+                if conda_context.offline and isinstance(exc, PackagesNotFoundError):
+                    raise
                 raise SolveError(
                     self.name,
                     redact_url_text(str(exc)),
