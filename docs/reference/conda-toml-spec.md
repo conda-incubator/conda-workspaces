@@ -251,6 +251,11 @@ version). Recognised keys mirror conda's virtual-package names
 constraints, except `libc` may also use pixi's inline table form
 `{ family = "glibc", version = "2.28" }`.
 
+Entries only apply to platforms that can have the virtual package, as in
+pixi: `linux` and `libc` (or `glibc`) to `linux-*`, `macos` (or `osx`) to
+`osx-*`, `windows` (or `win`) to `win-*`, and `cuda` to everything except
+`osx-*`. Other entries apply to every platform.
+
 ### `[target.<platform>]`
 
 Per-platform overrides for the default feature.  `<platform>` is one of:

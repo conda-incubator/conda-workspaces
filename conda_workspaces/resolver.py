@@ -22,6 +22,7 @@ from .exceptions import (
 )
 from .models import (
     MatchSpec,
+    WorkspaceConfig,
     has_match_spec_url_credentials,
     has_url_credentials,
     redact_url_text,
@@ -34,7 +35,7 @@ if TYPE_CHECKING:
 
     from conda.models.records import PackageRecord
 
-    from .models import Channel, PyPIDependency, WorkspaceConfig
+    from .models import Channel, PyPIDependency
 
 log = logging.getLogger(__name__)
 MAX_RESOLUTION_WORK_ITEMS: Final = 100_000
@@ -184,8 +185,8 @@ class ResolvedEnvironment:
         Mirrors ``rattler_virtual_packages::VirtualPackages::detect_for_platform``
         from ``rattler``: when we solve for a target that the *host* cannot
         detect a virtual package for (e.g. ``linux-64`` from macOS emits
-        no ``__glibc`` record), inject conservative defaults so packages
-        gated on those virtuals remain resolvable out of the box.
+        no ``__glibc`` record), inject Pixi's defaults so packages gated
+        on those virtuals remain resolvable out of the box.
 
         Precedence (highest to lowest):
 
@@ -193,13 +194,11 @@ class ResolvedEnvironment:
            user is explicitly in charge and this helper returns no entry
            for that key, leaving the existing value untouched.
         2. ``[system-requirements]`` declared in the manifest for the same
-           virtual package (e.g. ``glibc = "2.28"``) — used as the override
+           virtual package (e.g. ``glibc = "2.34"``) — used as the override
            so the virtual package record lines up with the spec returned by
            :meth:`system_requirement_specs`.
-        3. A conservative built-in baseline (``__linux == 4.18`` and
-           ``__glibc == 2.17`` for any non-native linux target,
-           ``__osx >= 10.15`` / ``>= 11.0`` for ``osx-64`` / ``osx-arm64``
-           cross-compiles, presence-only ``__win`` for win targets).
+        3. Pixi's defaults for the target, from
+           :meth:`WorkspaceConfig.default_system_requirements_for_subdir`.
 
         ``__cuda`` and ``__archspec`` are *not* seeded — the caller must
         opt in via ``[system-requirements]`` or ``CONDA_OVERRIDE_*`` if
@@ -219,24 +218,13 @@ class ResolvedEnvironment:
         if not target_family or family(conda_context.subdir) == target_family:
             return {}
 
-        baseline: dict[str, str] = {}
-        if target_family == "linux":
-            baseline["CONDA_OVERRIDE_LINUX"] = (
-                self.system_requirement_version("linux") or "4.18"
+        defaults = WorkspaceConfig.default_system_requirements_for_subdir(platform)
+        baseline = {
+            f"CONDA_OVERRIDE_{name.upper()}": (
+                self.system_requirement_version(name) or default
             )
-            baseline["CONDA_OVERRIDE_GLIBC"] = (
-                self.system_requirement_version("glibc") or "2.17"
-            )
-        elif target_family == "osx":
-            default = "11.0" if platform == "osx-arm64" else "10.15"
-            baseline["CONDA_OVERRIDE_OSX"] = (
-                self.system_requirement_version("osx") or default
-            )
-        elif target_family == "win":
-            baseline["CONDA_OVERRIDE_WIN"] = (
-                self.system_requirement_version("win") or "0"
-            )
-
+            for name, default in defaults.items()
+        }
         return {k: v for k, v in baseline.items() if k not in os.environ}
 
     @contextmanager
@@ -298,8 +286,8 @@ class ResolvedEnvironment:
 
         On cross-compiled targets the host cannot detect
         libc/kernel/macOS versions, so
-        :meth:`scoped_virtual_packages` seeds conservative
-        ``CONDA_OVERRIDE_*`` defaults for the duration of the solve.
+        :meth:`scoped_virtual_packages` seeds ``CONDA_OVERRIDE_*``
+        with Pixi's defaults for the duration of the solve.
         User knobs stay authoritative: explicit ``CONDA_OVERRIDE_*``
         env vars are left untouched, and ``[system-requirements]``
         versions are lifted into the override so ``__glibc >=2.28``

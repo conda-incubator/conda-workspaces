@@ -176,8 +176,8 @@ glibc = "2.17"
 ```
 
 This adds `__glibc >=2.17` as a virtual package constraint for Linux
-solves. Without it the solver may pick packages that require a newer
-glibc than your deployment target.
+solves. Without it the solver assumes glibc 2.28 and may pick packages
+that require a newer glibc than your deployment target.
 
 You can also pin via environment variables for one-off overrides:
 

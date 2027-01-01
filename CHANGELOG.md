@@ -62,9 +62,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
   run alphabetically, so `depends-on = ["test", "lint"]` ran `lint` first. To
   keep that order, write `depends-on = ["lint", "test"]`. If `test` needs `lint`
   to finish first, give `test` its own `depends-on = ["lint"]` instead.
+- Locking for another operating system now assumes the same system versions as
+  pixi 0.87: glibc 2.28 (2.39 on `linux-riscv64`), macOS 13.0 and Windows 10.0. It
+  used to assume glibc 2.17 and macOS 10.15 (Intel) or 11.0 (Apple silicon), so
+  `conda workspace lock` may now select newer packages that don't run on older
+  systems. To support those, declare their versions under
+  `[system-requirements]`, such as `libc = "2.17"` and `macos = "11.0"`.
+- Generated platform names leave out the same default versions as in pixi 0.87.
+  An unnamed `{ platform = "win-64", windows = "10.0" }` entry is now called
+  `win-64` instead of `win-64-win-10-0`.
 
 ### Fixed
 
+- Apply `[system-requirements]` only to platforms that can have them, as in pixi.
+  With `libc = "2.28"`, `conda workspace lock` failed for macOS and Windows with
+  "packages not found". The same happened with `macos` and `windows` entries on
+  other systems, and with `cuda` on macOS.
 - Accept PyPI extras in any spelling, such as `TOML` or `Foo_Bar`, instead of
   failing with "Invalid extras names".
 - Install PyPI dependencies that accept any version, such as `six = "*"`. They

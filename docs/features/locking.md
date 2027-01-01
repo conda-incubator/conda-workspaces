@@ -52,10 +52,30 @@ complete `conda.lock` remains available.
 `conda workspace lock` solves every environment for every platform it
 declares in the manifest. Each solve runs with conda's
 `context._subdir` pointed at the target platform so virtual packages
-(`__linux`, `__osx`, `__win`) match the target, not the host. Pin
-tighter constraints with `CONDA_OVERRIDE_*` or the
-`[system-requirements]` table when cross-compiling, for example to
-fix a minimum `__glibc` version when solving `linux-64` from macOS.
+(`__linux`, `__osx`, `__win`) match the target, not the host.
+
+The versions of another operating system can't be detected, so
+`conda workspace lock` assumes the same ones as pixi 0.87:
+
+| Platforms | Assumed versions |
+|---|---|
+| `linux-*` | `__linux` 4.18 and `__glibc` 2.28 (2.39 on `linux-riscv64`) |
+| `osx-*` | `__osx` 13.0 |
+| `win-*` | `__win` 10.0 |
+
+To assume other versions, for example to support older systems, declare
+them in the manifest:
+
+```toml
+[system-requirements]
+libc = "2.17"
+macos = "11.0"
+```
+
+Each entry only applies to platforms of its operating system. To change a
+version for a single run, set `CONDA_OVERRIDE_GLIBC`, `CONDA_OVERRIDE_OSX`,
+`CONDA_OVERRIDE_LINUX` or `CONDA_OVERRIDE_WIN`, which take precedence over
+the manifest.
 
 Solves are fail-fast by default. The first platform that cannot be
 resolved raises an error that names the environment and the platform,

@@ -5026,23 +5026,28 @@ def test_install_from_lockfile_explicit_prefix_override(
         ("linux-64", "linux-64", {}),
         ("linux-64", "linux-aarch64", {}),
         ("osx-arm64", "osx-64", {}),
-        ("linux-64", "osx-arm64", {"CONDA_OVERRIDE_OSX": "11.0"}),
-        ("linux-64", "osx-64", {"CONDA_OVERRIDE_OSX": "10.15"}),
+        ("linux-64", "osx-arm64", {"CONDA_OVERRIDE_OSX": "13.0"}),
+        ("linux-64", "osx-64", {"CONDA_OVERRIDE_OSX": "13.0"}),
         (
             "osx-arm64",
             "linux-64",
-            {"CONDA_OVERRIDE_LINUX": "4.18", "CONDA_OVERRIDE_GLIBC": "2.17"},
+            {"CONDA_OVERRIDE_LINUX": "4.18", "CONDA_OVERRIDE_GLIBC": "2.28"},
         ),
         (
             "osx-arm64",
             "linux-aarch64",
-            {"CONDA_OVERRIDE_LINUX": "4.18", "CONDA_OVERRIDE_GLIBC": "2.17"},
+            {"CONDA_OVERRIDE_LINUX": "4.18", "CONDA_OVERRIDE_GLIBC": "2.28"},
         ),
-        ("linux-64", "win-64", {"CONDA_OVERRIDE_WIN": "0"}),
+        (
+            "osx-arm64",
+            "linux-riscv64",
+            {"CONDA_OVERRIDE_LINUX": "4.18", "CONDA_OVERRIDE_GLIBC": "2.39"},
+        ),
+        ("linux-64", "win-64", {"CONDA_OVERRIDE_WIN": "10.0"}),
         (
             "win-64",
             "linux-64",
-            {"CONDA_OVERRIDE_LINUX": "4.18", "CONDA_OVERRIDE_GLIBC": "2.17"},
+            {"CONDA_OVERRIDE_LINUX": "4.18", "CONDA_OVERRIDE_GLIBC": "2.28"},
         ),
         ("linux-64", "noarch", {}),
     ],
@@ -5054,6 +5059,7 @@ def test_install_from_lockfile_explicit_prefix_override(
         "linux-to-osx-64",
         "osx-to-linux-64",
         "osx-to-linux-aarch64",
+        "osx-to-linux-riscv64",
         "linux-to-win",
         "win-to-linux",
         "noarch-target",
@@ -5093,15 +5099,15 @@ def test_virtual_package_overrides_respect_existing_env(
     [
         (
             {},
+            {"CONDA_OVERRIDE_LINUX": "4.18", "CONDA_OVERRIDE_GLIBC": "2.28"},
+        ),
+        (
+            {"glibc": "2.17"},
             {"CONDA_OVERRIDE_LINUX": "4.18", "CONDA_OVERRIDE_GLIBC": "2.17"},
         ),
         (
-            {"glibc": "2.28"},
-            {"CONDA_OVERRIDE_LINUX": "4.18", "CONDA_OVERRIDE_GLIBC": "2.28"},
-        ),
-        (
-            {"libc": "2.28"},
-            {"CONDA_OVERRIDE_LINUX": "4.18", "CONDA_OVERRIDE_GLIBC": "2.28"},
+            {"libc": "2.17"},
+            {"CONDA_OVERRIDE_LINUX": "4.18", "CONDA_OVERRIDE_GLIBC": "2.17"},
         ),
         (
             {"__glibc": "2.34"},
@@ -5111,12 +5117,12 @@ def test_virtual_package_overrides_respect_existing_env(
             {"linux": "5.10"},
             {
                 "CONDA_OVERRIDE_LINUX": "5.10",
-                "CONDA_OVERRIDE_GLIBC": "2.17",
+                "CONDA_OVERRIDE_GLIBC": "2.28",
             },
         ),
         (
             {"osx": "12.0"},
-            {"CONDA_OVERRIDE_LINUX": "4.18", "CONDA_OVERRIDE_GLIBC": "2.17"},
+            {"CONDA_OVERRIDE_LINUX": "4.18", "CONDA_OVERRIDE_GLIBC": "2.28"},
         ),
     ],
     ids=[
@@ -5151,8 +5157,8 @@ def test_virtual_package_overrides_lift_system_requirements(
         "expected_linux_during_solve",
     ),
     [
-        ("osx-arm64", "linux-64", {}, "2.17", "4.18"),
-        ("osx-arm64", "linux-64", {"linux": "5.10"}, "2.17", "5.10"),
+        ("osx-arm64", "linux-64", {}, "2.28", "4.18"),
+        ("osx-arm64", "linux-64", {"linux": "5.10"}, "2.28", "5.10"),
         ("linux-64", "linux-64", {"linux": "5.10"}, None, None),
     ],
     ids=[
@@ -6701,6 +6707,32 @@ def test_satisfiability_accepts_virtual_package_dependency(
 
     result = check_lockfile_satisfiability(config, data, "linux-64")
 
+    assert result.status == LockfileStatus.UP_TO_DATE
+
+
+@pytest.mark.parametrize(
+    ("platform", "system_requirements"),
+    [("linux-64", {}), ("linux-64", {"libc": "2.28"}), ("osx-arm64", {"libc": "2.28"})],
+    ids=["linux-default", "linux-requirement", "osx-ignores-linux-requirement"],
+)
+def test_satisfiability_assumes_virtual_packages_of_other_platforms(
+    satisfiability_config_factory,
+    lockfile_data_factory,
+    monkeypatch: pytest.MonkeyPatch,
+    platform: str,
+    system_requirements: dict[str, str],
+) -> None:
+    """Locked packages are checked against what the other platform provides."""
+    monkeypatch.setattr(conda_context, "_subdir", "win-64")
+    monkeypatch.delenv("CONDA_OVERRIDE_GLIBC", raising=False)
+    config = satisfiability_config_factory(platforms=["linux-64", "osx-arm64"])
+    config.features["default"].system_requirements = system_requirements
+    data = lockfile_data_factory()
+    data["packages"][0]["depends"] = ["__glibc >=2.28,<3.0.a0"]
+
+    result = check_lockfile_satisfiability(config, data, platform)
+
+    assert result.reason == ""
     assert result.status == LockfileStatus.UP_TO_DATE
 
 

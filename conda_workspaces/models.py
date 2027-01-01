@@ -838,12 +838,30 @@ class WorkspaceConfig:
 
     @staticmethod
     def default_system_requirements_for_subdir(subdir: str) -> dict[str, str]:
-        """Return Pixi's default rich-platform requirements for *subdir*."""
+        """Return the virtual package versions Pixi 0.87 assumes for *subdir*."""
         if subdir.startswith("linux-"):
-            return {"glibc": "2.28", "linux": "4.18"}
+            glibc = "2.39" if subdir == "linux-riscv64" else "2.28"
+            return {"glibc": glibc, "linux": "4.18"}
         if subdir.startswith("osx-"):
             return {"osx": "13.0"}
+        if subdir.startswith("win-"):
+            return {"win": "10.0"}
         return {}
+
+    @staticmethod
+    def system_requirement_applies(name: str, subdir: str) -> bool:
+        """Return whether *subdir* can have the virtual package *name*, as in Pixi."""
+        match name.removeprefix("__"):
+            case "linux" | "libc" | "glibc" | "musl" | "eglibc":
+                return subdir.startswith("linux-")
+            case "osx" | "macos":
+                return subdir.startswith("osx-")
+            case "win" | "windows":
+                return subdir.startswith("win-")
+            case "cuda":
+                return not subdir.startswith("osx-")
+            case _:
+                return True
 
     @classmethod
     def platform_name_segment(cls, value: str) -> str:
@@ -1166,12 +1184,22 @@ class WorkspaceConfig:
         environment: Environment,
         platform: str | None = None,
     ) -> dict[str, str]:
-        """Merge system requirements across features for *environment*."""
+        """Merge system requirements across features for *environment*.
+
+        With a *platform*, leave out feature requirements that only apply to
+        other operating systems. Those declared for the platform always apply.
+        """
         merged: dict[str, str] = {}
         for feature in self.resolve_features(environment):
             merged.update(feature.system_requirements)
-        if platform and platform in self.platform_system_requirements:
-            merged.update(self.platform_system_requirements[platform])
+        if platform:
+            subdir = self.platform_subdir(platform)
+            merged = {
+                name: version
+                for name, version in merged.items()
+                if self.system_requirement_applies(name, subdir)
+            }
+            merged.update(self.platform_system_requirements.get(platform, {}))
         return merged
 
     def target_platform_keys(

@@ -165,12 +165,9 @@ matching `pixi lock`.
 :::
 
 :::{versionadded} 0.4.0
-Conservative virtual package baselines are seeded automatically
-for cross-platform solves: `CONDA_OVERRIDE_GLIBC=2.17` for
-`linux-64`, `CONDA_OVERRIDE_OSX=11.0` for `osx-arm64`, `10.15` for
-`osx-64`, and a `CONDA_OVERRIDE_WIN=0` presence marker for `win-*`.
-This mirrors rattler's `VirtualPackages::detect_for_platform`, so
-most cross-compiles resolve without any manifest changes.
+Default virtual package versions are seeded automatically for
+cross-platform solves, so most of them resolve without any manifest
+changes.
 :::
 
 `conda workspace lock` writes a multi-platform `conda.lock` just like
@@ -194,25 +191,25 @@ platforms = [
 platforms = ["linux-64-cuda"]
 ```
 
-Conservative virtual package baselines are applied automatically:
-solving `linux-64` from macOS seeds `CONDA_OVERRIDE_GLIBC=2.17` for
-the solve, `osx-arm64` targets get `CONDA_OVERRIDE_OSX=11.0`, `osx-64`
-gets `10.15`, and `win-*` targets get a `CONDA_OVERRIDE_WIN=0`
-presence marker. This mirrors rattler's
-`VirtualPackages::detect_for_platform`, so most cross-compiles resolve
-without any manifest changes.
+When you lock for another operating system, its virtual packages get the
+same default versions as in pixi 0.87, such as `__glibc` 2.28 for
+`linux-64` and `__osx` 13.0 for macOS. The
+[locking guide](../../features/locking.md) lists all of them. For your own
+operating system, the detected versions are used, while pixi always uses
+the declared or default ones.
 
-To override these baselines, export a `CONDA_OVERRIDE_*` environment
+To override the defaults, export a `CONDA_OVERRIDE_*` environment
 variable or pin the minimum in `[system-requirements]`:
 
 ```toml
 [system-requirements]
-glibc = "2.28"
+glibc = "2.34"
 cuda = "12.0"
 ```
 
 A `[system-requirements]` version sets the baseline override so the
 solver's `__<pkg> >=<version>` spec matches the virtual package record.
+As in pixi, it only applies to platforms that can have the package.
 `__cuda` and `__archspec` are not auto-seeded. Set them through
 `[system-requirements]` or `CONDA_OVERRIDE_*` when you need them. The
 `[system-requirements]` manifest form is shared with pixi. `CONDA_OVERRIDE_*` is conda-specific.

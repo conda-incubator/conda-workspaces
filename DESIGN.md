@@ -405,19 +405,20 @@ Two mechanisms keep each solve targeted at the right subdir:
 
 Users can still influence virtual packages through the usual channels:
 
-- Per-feature `[system-requirements]` entries are translated into
+- Per-feature `[system-requirements]` entries that apply to the target's
+  operating system are translated into
   `MatchSpec("__<name> >=<version>")` and fed to the solver (see
   `envs._apply_system_requirements`).
 - `CONDA_OVERRIDE_*` environment variables are honoured because they
   flow through `context._override_virtual_packages` untouched.
 
 Cross-compiled targets (e.g. solving `linux-64` from macOS) get a
-conservative baseline for virtual packages the host cannot detect,
-mirroring `rattler_virtual_packages::VirtualPackages::detect_for_platform`:
-`ResolvedEnvironment.virtual_package_overrides` seeds `CONDA_OVERRIDE_GLIBC`
-(`2.17` for non-native `linux-*`), `CONDA_OVERRIDE_OSX`
-(`11.0` for `osx-arm64`, `10.15` for `osx-64`), and
-`CONDA_OVERRIDE_WIN` (`0`) for the duration of the solve. An explicit
+baseline for virtual packages the host cannot detect, mirroring
+`rattler_virtual_packages::VirtualPackages::detect_for_platform`:
+`ResolvedEnvironment.virtual_package_overrides` seeds `CONDA_OVERRIDE_*`
+with pixi's defaults from
+`WorkspaceConfig.default_system_requirements_for_subdir` for the duration
+of the solve. An explicit
 `CONDA_OVERRIDE_*` in the environment takes precedence,
 and a `[system-requirements]` entry for the same virtual package is
 lifted into the baseline override so the record that populates and
