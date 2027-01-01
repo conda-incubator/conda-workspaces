@@ -6,6 +6,51 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+### Upgrading to 0.15
+
+Update conda-workspaces everywhere you use the workspace, including CI. 0.15 needs
+conda 26.10 or newer.
+
+```bash
+conda install -n base "conda-forge::conda-workspaces>=0.15"
+```
+
+Then run `conda workspace lock` and commit the new `conda.lock` if your workspace
+has any of these:
+
+- a `pyproject.toml` with `project.dependencies`, or with `requires-python` and no
+  `python` dependency in the workspace
+- a feature with the same name as an extra or dependency group
+- dependencies in target tables for a family or pattern, such as `unix` or
+  `"linux-*"`, or in several tables that match the same platform
+- PyPI dependencies that accept any version, such as `six = "*"`
+- several channels from `default_channels`, such as `pkgs/main` and `pkgs/r`
+
+Environments that use a feature named like an extra or group now get both. Locking
+fails if their version limits contradict each other.
+
+`conda workspace install --locked` can pass with an outdated lockfile. It only
+checks packages for the current platform and doesn't notice the channel change. If
+nothing in the list applies, you don't need to lock again, which would also update
+your packages.
+
+`conda workspace lock --merge` now fails if the result doesn't fit the manifest, for
+example because a platform is missing. If your CI uses it, create all fragments
+with 0.15.
+
+Tasks can behave differently or fail after upgrading. The entries below explain
+what to change:
+
+- Dependencies run in the order `depends-on` lists them.
+- Under `[target.<platform>.tasks]`, a task replaces the whole task and a list
+  names tasks to run. A task defined only there fails on other platforms.
+- Arguments in `depends-on` have to match `choices`, and one run can't pass
+  different arguments to the same task.
+
+`conda task export` wrote list commands that don't run, and
+`conda workspace import` left out platform-specific tasks. Create those files again
+or fix them by hand.
+
 ### Added
 
 - Add `--expect-manifest` and `--expect-lock` to `conda workspace lock --merge`.
