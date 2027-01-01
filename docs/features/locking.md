@@ -47,7 +47,13 @@ conda workspace install --frozen
 
 `--environment`, `--platform`, and `--skip-unsolvable` require `--output`.
 Write these partial results to a separate file so the workspace's
-complete `conda.lock` remains available.
+complete `conda.lock` remains available. To update only that part of
+`conda.lock`, merge the file:
+
+```bash
+conda workspace lock -e docs --platform linux-64 --output part.lock
+conda workspace lock --merge part.lock
+```
 
 `conda workspace lock` solves every environment for every platform it
 declares in the manifest. Each solve runs with conda's
@@ -184,7 +190,11 @@ conda workspace lock --merge "conda.lock.*"
 default `<workspace>/conda.lock`. With `--platform`, each matrix runner
 writes records for its selected platforms and environments.
 
-`--merge` loads every fragment, validates that they agree on schema
+`--merge` keeps the environments and platforms in `conda.lock` that no
+fragment covers, as long as they still fit the manifest. It drops those
+that the manifest no longer declares.
+
+It loads every fragment, validates that they agree on schema
 version and on each shared environment's channel list, and rejects
 overlapping `(environment, platform)` pairs. Before writing, it checks
 that the result fits the manifest on every platform. If it doesn't, the

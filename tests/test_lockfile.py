@@ -59,6 +59,7 @@ from conda_workspaces.lockfile import (
     generate_lockfile,
     install_from_lockfile,
     load_lockfile_data,
+    load_lockfile_path,
     lockfile_path,
     merge_lockfiles,
     render_lockfile,
@@ -5425,7 +5426,7 @@ def test_merge_lockfiles_rejects_result_that_does_not_fit_manifest(
         fragments[0].write_text("version: 1\nenvironments: {}\npackages: []\n")
     else:
         ctx.config.environments = {"test": Environment(name="test")}
-    lockfile_path(ctx).write_text("existing lock", encoding="utf-8")
+    lockfile_path(ctx).write_bytes(fragments[0].read_bytes())
     before = snapshot_tree(ctx.root)
 
     with pytest.raises(LockfileMergeError, match=reason):
@@ -5480,6 +5481,145 @@ def test_merge_lockfiles_ignores_system_versions(
     merge_lockfiles([fragment], ctx)
 
     assert lockfile_path(ctx).is_file()
+
+
+@pytest.fixture
+def partial_merge(
+    workspace_ctx_factory: Callable[..., WorkspaceContext],
+    fake_solver_factory,
+    resolved_envs_factory,
+) -> tuple[WorkspaceContext, Path]:
+    """Lock two environments on two platforms, then ``extra`` on ``linux-64`` alone."""
+    ctx = workspace_ctx_factory(env_names=["default", "extra"])
+    ctx.config.platforms.append("osx-arm64")
+    fake_solver_factory()
+    platforms = ["linux-64", "osx-arm64"]
+    resolved_envs = resolved_envs_factory(default=platforms, extra=platforms)
+    generate_lockfile(ctx, resolved_envs)
+    fragment = generate_lockfile(
+        ctx,
+        {"extra": resolved_envs["extra"]},
+        platforms=("linux-64",),
+        output_path=ctx.root / "part.lock",
+    )
+    return ctx, fragment
+
+
+def test_merge_lockfiles_keeps_targets_without_fragment(
+    partial_merge: tuple[WorkspaceContext, Path],
+) -> None:
+    ctx, fragment = partial_merge
+    output = lockfile_path(ctx)
+    updated = "python-extra-linux-65.conda"
+    expected = output.read_text(encoding="utf-8").replace(
+        "python-extra-linux-64.conda", updated
+    )
+    fragment.write_text(
+        fragment.read_text(encoding="utf-8").replace(
+            "python-extra-linux-64.conda", updated
+        ),
+        encoding="utf-8",
+    )
+
+    merge_lockfiles([fragment], ctx)
+
+    assert updated in expected
+    assert output.read_text(encoding="utf-8") == expected
+
+
+@pytest.mark.parametrize("removed", ["environment", "platform"])
+def test_merge_lockfiles_drops_undeclared_targets(
+    partial_merge: tuple[WorkspaceContext, Path], removed: str
+) -> None:
+    ctx, fragment = partial_merge
+    data = load_lockfile_path(lockfile_path(ctx))
+    if removed == "environment":
+        data["environments"]["old"] = data["environments"]["default"]
+    else:
+        packages = data["environments"]["default"]["packages"]
+        packages["win-64"] = packages["linux-64"]
+    content = io.StringIO()
+    yaml_dump(data, content)
+    lockfile_path(ctx).write_text(content.getvalue(), encoding="utf-8")
+
+    merge_lockfiles([fragment], ctx)
+
+    merged = load_lockfile_path(lockfile_path(ctx))["environments"]
+    assert {name: list(env["packages"]) for name, env in merged.items()} == {
+        "default": ["linux-64", "osx-arm64"],
+        "extra": ["linux-64", "osx-arm64"],
+    }
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        pytest.param("dependency", "for platform 'osx-arm64'", id="dependency"),
+        pytest.param("channel", "Channel mismatch", id="channel"),
+        pytest.param("unreadable", "existing conda.lock", id="unreadable"),
+    ],
+)
+def test_merge_lockfiles_rejects_kept_targets_that_do_not_fit_manifest(
+    partial_merge: tuple[WorkspaceContext, Path],
+    snapshot_tree: SnapshotTree,
+    change: str,
+    reason: str,
+) -> None:
+    ctx, fragment = partial_merge
+    if change == "dependency":
+        ctx.config.features["default"].target_conda_dependencies["osx-arm64"] = {
+            "ca-certificates": MatchSpec("ca-certificates")
+        }
+    elif change == "channel":
+        ctx.config.channels.append(Channel("bioconda"))
+    else:
+        lockfile_path(ctx).write_text("existing lock", encoding="utf-8")
+    before = snapshot_tree(ctx.root)
+
+    with pytest.raises(LockfileMergeError, match=reason):
+        merge_lockfiles([fragment], ctx)
+
+    assert snapshot_tree(ctx.root) == before
+
+
+@pytest.mark.parametrize(
+    ("update", "expected"),
+    [
+        pytest.param({}, ["sha256", "license", "conda"], id="equal"),
+        pytest.param({"license": "MIT"}, "MIT", id="metadata"),
+        pytest.param({"sha256": "b" * 64}, None, id="digest"),
+    ],
+)
+def test_merge_lockfiles_reconciles_records_shared_with_kept_targets(
+    partial_merge: tuple[WorkspaceContext, Path],
+    update: dict[str, str],
+    expected: str | list[str] | None,
+) -> None:
+    """Equal records stay untouched, and a fragment's metadata wins otherwise."""
+    ctx, fragment = partial_merge
+    url = f"{Channel('conda-forge')}/noarch/demo-1.0-0.conda"
+    metadata = {"sha256": "a" * 64, "license": "BSD"}
+    for path, record in (
+        (lockfile_path(ctx), {**metadata, "conda": url}),
+        (fragment, {"conda": url, **metadata, **update}),
+    ):
+        data = load_lockfile_path(path)
+        for environment in data["environments"].values():
+            for refs in environment["packages"].values():
+                refs.append({"conda": url})
+        data["packages"].append(record)
+        content = io.StringIO()
+        yaml_dump(data, content)
+        path.write_text(content.getvalue(), encoding="utf-8")
+
+    if expected is None:
+        with pytest.raises(LockfileMergeError, match="Conflicting package metadata"):
+            merge_lockfiles([fragment], ctx)
+        return
+    merge_lockfiles([fragment], ctx)
+
+    record = CondaLockLoader(lockfile_path(ctx)).package_records_by_url()[url]
+    assert expected in (list(record), record["license"])
 
 
 def test_merge_lockfiles_rejects_output_changed_while_reading_fragments(

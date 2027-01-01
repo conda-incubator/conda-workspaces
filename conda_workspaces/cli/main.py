@@ -303,8 +303,9 @@ def configure_workspace_parser(parser: argparse.ArgumentParser) -> None:
         default=None,
         metavar="PATH",
         help=(
-            "Merge pre-existing conda.lock fragments into a single"
-            " <workspace>/conda.lock without solving. May be passed"
+            "Merge pre-existing conda.lock fragments into"
+            " <workspace>/conda.lock without solving. Environments and"
+            " platforms that no fragment covers are kept. May be passed"
             " multiple times; each value is treated as a glob"
             " (e.g. --merge 'conda.lock.*'). Cannot be combined with"
             " --environment, --platform, --skip-unsolvable, or --output."

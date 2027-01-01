@@ -2568,13 +2568,17 @@ def merge_lockfiles(
     dry_run: bool = False,
     publish_lockfile: Callable[[str], None] | None = None,
 ) -> Path:
-    """Merge per-platform ``conda.lock`` fragments into a single lockfile.
+    """Merge ``conda.lock`` fragments into the workspace lockfile.
 
     Designed for CI matrix pipelines that split locking across runners:
     each runner produces a fragment for one platform (typically via
     ``conda workspace lock --platform <subdir> --output
     conda.lock.<subdir>``), and a coordinator job stitches them back
     into a single ``<workspace>/conda.lock`` with this function.
+
+    Declared environments and platforms that no fragment covers are kept
+    from the existing ``conda.lock``. They must still fit the manifest,
+    and package metadata from a fragment takes precedence over theirs.
 
     Every fragment must be a ``version: 1`` lockfile.  When the current
     workspace manifest declares the fragment environment, its channel
@@ -2596,7 +2600,7 @@ def merge_lockfiles(
 
     The output is byte-stable with a single-run
     :func:`generate_lockfile` call over the same inputs: environments
-    are walked in first-seen order across fragments, platforms in
+    are walked in manifest order, platforms in
     alphabetical order within each environment, and top-level
     ``packages`` are emitted in the same order
     :meth:`CondaLockLoader.compose` would produce. Duplicate top-level
@@ -2612,6 +2616,8 @@ def merge_lockfiles(
     """
     from conda.common.serialize.yaml import dump as yaml_dump
 
+    from .resolver import resolve_all_environments
+
     if not paths:
         raise LockfileMergeError("no lockfile fragments were supplied")
 
@@ -2619,7 +2625,6 @@ def merge_lockfiles(
     validate_lockfile_output(ctx, out_path)
     output_generation = regular_file_generation(out_path)
 
-    env_order: list[str] = []
     env_channels: dict[str, list[dict[str, Any]]] = {}
     env_platforms: dict[str, dict[str, list[dict[str, Any]]]] = {}
     seen_pairs: dict[tuple[str, str], Path] = {}
@@ -2745,7 +2750,6 @@ def merge_lockfiles(
                         ) from exc
                 channels = list(manifest_channels)
             if env_name not in env_channels:
-                env_order.append(env_name)
                 env_channels[env_name] = channels
                 env_platforms[env_name] = {}
             for platform, refs in (env_data.get("packages") or {}).items():
@@ -2812,11 +2816,56 @@ def merge_lockfiles(
                     validated_refs.append(ref)
                 env_platforms[env_name][platform] = validated_refs
 
+    uncovered = [
+        (name, platform)
+        for name, resolved in resolve_all_environments(ctx.config).items()
+        for platform in resolved.platforms or [ctx.platform]
+        if (name, platform) not in seen_pairs
+    ]
+    kept: dict[str, list[str]] = {}
+    if uncovered and out_path.is_file():
+        try:
+            existing_lock = CondaLockLoader(out_path)
+            for name, platform in uncovered:
+                if (
+                    name in existing_lock.available_environments
+                    and platform in existing_lock.platforms_for(name)
+                ):
+                    kept.setdefault(name, []).append(platform)
+            kept_data = existing_lock.select(kept) if kept else {}
+            for url, record in CondaLockLoader.package_records_by_url_from_data(
+                kept_data
+            ).items():
+                update = packages_by_url.get(url)
+                # Equal records can differ in key order, so keep the existing one.
+                packages_by_url[url] = (
+                    record
+                    if update is None
+                    or document_values_equal(
+                        record, update, equal_value_pairs=equal_package_record_pairs
+                    )
+                    else CondaLockLoader.merge_package_records(record, update, url)
+                )
+        except ValueError as exc:
+            raise LockfileMergeError(
+                f"the existing conda.lock cannot be used: {exc}",
+                hints=["Run `conda workspace lock` to replace it."],
+            ) from exc
+        for name, env_data in kept_data.get("environments", {}).items():
+            # The locked channels let the final check notice a changed manifest.
+            env_channels[name] = env_data["channels"]
+            env_platforms.setdefault(name, {}).update(env_data["packages"])
+
     # Rebuild top-level ``packages`` in the same order
     # :meth:`CondaLockLoader.compose` would produce for a single-run
-    # solve: iterate envs in first-seen order, platforms alphabetically,
+    # solve: iterate envs in manifest order, platforms alphabetically,
     # then each platform's refs (already sorted by package name by the
     # producing fragment).
+    env_order = [
+        name
+        for name in dict.fromkeys([*ctx.config.environments, *env_platforms])
+        if name in env_platforms
+    ]
     merged_packages: list[dict[str, Any]] = []
     emitted_urls: set[str] = set()
     for env_name in env_order:
@@ -2858,12 +2907,15 @@ def merge_lockfiles(
         raise LockfileMergeError(str(exc)) from exc
 
     loader = CondaLockLoader(out_path, data=merged)
+    targets = [
+        (name, platform) for name in env_order for platform in env_platforms[name]
+    ]
     # Check each platform on its own, so that the size limits are the same as in
     # ``conda workspace info`` and don't shrink with the number of platforms.
-    for target in sorted({platform for _, platform in seen_pairs}) or [ctx.platform]:
+    for target in sorted({platform for _, platform in targets}) or [ctx.platform]:
         status = loader.check_targets(
             ctx.config,
-            (pair for pair in seen_pairs if pair[1] == target),
+            (pair for pair in targets if pair[1] == target),
             match_budget_scope="target",
             virtual_packages=False,
         )

@@ -26,6 +26,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Changed
 
+- `conda workspace lock --merge` keeps the environments and platforms in
+  `conda.lock` that no fragment covers. It used to drop them. You can now update
+  one environment or platform and leave the rest alone. (#270)
 - Environments in a `pyproject.toml` workspace now include
   `project.dependencies`, so existing `conda.lock` files may be out of date.
 - Require conda 26.10, which installs conda-pypi and conda-rattler-solver and
