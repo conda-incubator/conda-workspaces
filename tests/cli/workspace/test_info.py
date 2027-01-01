@@ -435,7 +435,7 @@ platforms = ["linux-64", "win-64"]
     assert linux["provenance"] == {
         "source": "project",
         "table": "[project] dependencies",
-        "location": {"environment": None, "feature": None, "platform": None},
+        "location": None,
     }
     win = resolutions["win-64"]["pypi_dependencies"]["requests"]
     assert win["provenance"] == {
@@ -485,19 +485,19 @@ overlap = ["overlap"]
     assert plain_resolution["conda_dependencies"]["python"]["provenance"] == {
         "source": "project",
         "table": "[project] requires-python",
-        "location": {"environment": None, "feature": None, "platform": None},
+        "location": None,
     }
     assert plain_resolution["pypi_dependencies"]["requests"]["provenance"] == {
         "source": "project",
         "table": "[project] dependencies",
-        "location": {"environment": None, "feature": None, "platform": None},
+        "location": None,
     }
 
     test_pypi = details["test"]["resolutions"][0]["pypi_dependencies"]
     assert test_pypi["coverage"]["provenance"] == {
         "source": "project",
         "table": "[project.optional-dependencies] test",
-        "location": {"environment": None, "feature": "test", "platform": None},
+        "location": None,
     }
     assert test_pypi["pytest"]["provenance"]["table"] == (
         "[project.optional-dependencies] test"
@@ -524,17 +524,13 @@ overlap = ["overlap"]
     assert {dependency["provenance"]["source"] for dependency in dev_pypi.values()} == {
         "project"
     }
-    assert {
-        dependency["provenance"]["location"]["feature"]
-        for dependency in dev_pypi.values()
-    } == {"dev"}
 
     overlap_pypi = details["overlap"]["resolutions"][0]["pypi_dependencies"]
     assert set(overlap_pypi) == {"group-only", "requests", "shared"}
     assert overlap_pypi["group-only"]["provenance"] == {
         "source": "project",
         "table": "[dependency-groups] overlap",
-        "location": {"environment": None, "feature": "overlap", "platform": None},
+        "location": None,
     }
     assert overlap_pypi["shared"]["provenance"]["table"] == (
         "[dependency-groups] overlap"
@@ -582,7 +578,7 @@ def test_info_json_project_default_metadata(
         assert pypi[name]["provenance"] == {
             "source": "project",
             "table": expected_table,
-            "location": {"environment": None, "feature": None, "platform": None},
+            "location": None,
         }
 
 

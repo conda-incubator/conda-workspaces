@@ -292,7 +292,7 @@ def _environment_details(
                             name,
                             redact_url_text(dep.conda_build_form()),
                             locations["dependencies"].get(name),
-                            ("[project] requires-python", None)
+                            "[project] requires-python"
                             if dep is requires_python
                             else None,
                         )
@@ -342,18 +342,13 @@ def _dependency_detail(
     name: str,
     spec: object,
     location: DependencyLocation | None,
-    origin: tuple[str, str | None] | None,
+    origin: str | None,
 ) -> dict[str, object]:
     """Return one resolved dependency and its winning manifest declaration."""
     if origin is not None:
-        table, feature = origin
         return {
             "spec": spec,
-            "provenance": {
-                "source": "project",
-                "table": table,
-                "location": {"environment": None, "feature": feature, "platform": None},
-            },
+            "provenance": {"source": "project", "table": origin, "location": None},
         }
     if location is None:
         raise WorkspaceParseError(

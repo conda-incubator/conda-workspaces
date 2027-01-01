@@ -416,10 +416,8 @@ should not be parsed by programs.
 from standard Python metadata. `[project] requires-python` supplies `python`;
 `[project] dependencies` supplies the default feature;
 `[project.optional-dependencies] <extra>` and `[dependency-groups] <group>`
-supply the feature that lists the extra or group. `location.feature` is the
-receiving feature, or `null` for the default feature, and `location.environment`
-and `location.platform` are `null`. Project locations are informational and do
-not work as selectors for `workspace remove` or `workspace update`.
+supply the feature that lists the extra or group. `location` is `null` because
+`workspace remove` and `workspace update` cannot change these tables.
 
 A workspace `python` dependency replaces `requires-python`. Version limits for a
 PyPI package add up instead, so `spec` can include limits from tables that

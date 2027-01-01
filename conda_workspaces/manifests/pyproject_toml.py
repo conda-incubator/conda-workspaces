@@ -367,10 +367,7 @@ class PyprojectTomlParser(ManifestParser):
                     dependency = replace(
                         PyPIDependency.from_requirement(requirement),
                         name=re.sub("[-_]+", "-", requirement.name).lower(),
-                        origin=(
-                            labels[source][group],
-                            None if feature.is_default else name,
-                        ),
+                        origin=labels[source][group],
                     )
                     seen = feature.requirements.get(dependency.key)
                     feature.requirements[dependency.key] = (

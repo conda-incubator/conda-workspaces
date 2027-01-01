@@ -379,8 +379,8 @@ class PyPIDependency:
     *marker* is a PEP 508 environment marker. *when* is the part of it that
     depends on the Python version, as a conda condition for the solver.
 
-    *origin* is the standard ``pyproject.toml`` table that lists a requirement and
-    the feature it joins. It is ``None`` for dependencies in workspace tables.
+    *origin* is the standard ``pyproject.toml`` table that lists a requirement. It
+    is ``None`` for dependencies in workspace tables.
     """
 
     name: str
@@ -395,7 +395,7 @@ class PyPIDependency:
     url: str | None = None
     marker: str | None = None
     when: str | None = None
-    origin: tuple[str, str | None] | None = field(default=None, compare=False)
+    origin: str | None = field(default=None, compare=False)
 
     def __post_init__(self) -> None:
         # conda only accepts lowercase extras, and Python treats spellings alike.
