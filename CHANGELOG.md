@@ -34,6 +34,10 @@ checks packages for the current platform and doesn't notice the channel change. 
 nothing in the list applies, you don't need to lock again, which would also update
 your packages.
 
+`conda workspace lock --merge` now fails if the result doesn't fit the manifest, for
+example because a platform is missing. If your CI uses it, create all fragments
+with 0.15.
+
 Tasks can behave differently or fail after upgrading. The entries below explain
 what to change:
 
