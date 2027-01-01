@@ -330,8 +330,8 @@ dependencies use the existing conda-pypi integration.
 `--base-image` selects the Linux base. `--builder` reuses an existing Buildx
 builder. `--env-var NAME=VALUE` sets a default environment variable for running
 containers and may be repeated. The image stores the values, so don't use it for
-secrets. The `cuda` version in `[system-requirements]` applies to the image, so
-the builder doesn't need a GPU. `--dry-run` previews the recipe and inputs without
+secrets. Images for CUDA use the `cuda` version from the manifest, so the machine
+that builds them doesn't need a GPU. `--dry-run` previews the recipe and inputs without
 invoking Docker. `--json` returns the environment, conda and OCI platforms, tags,
 destination, environment defaults, CUDA version, and resulting image digests. See [Build a workspace image](../how-to/image.md)
 for the complete workflow and source restrictions.

@@ -36,8 +36,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
   `conda workspace image --env-var NAME=VALUE`. They take precedence over values
   from the manifest and activation hooks, and `docker run -e` can override them.
   (#186)
-- Build workspace images for the CUDA version in `[system-requirements]` on
-  machines without a GPU. (#187)
+- Build workspace images for CUDA on machines without a GPU. They use the `cuda`
+  version from the manifest. (#187)
 
 ### Changed
 

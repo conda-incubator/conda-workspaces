@@ -112,32 +112,15 @@ jobs:
           test "$installed" = "$kept"
       - name: Build an image for CUDA without a GPU
         run: |
-          mkdir gpu
-          cat > gpu/conda.toml <<EOF
-          [workspace]
-          name = "gpu"
-          channels = ["conda-forge"]
-          platforms = ["linux-64"]
-          [dependencies]
-          cuda-version = "12.4.*"
-          [system-requirements]
-          cuda = "12.4"
-          [feature.next.dependencies]
-          cuda-version = "13.0.*"
-          [feature.next.system-requirements]
-          cuda = "13.0"
-          [environments]
-          next = { features = ["next"], no-default-feature = true }
-          EOF
           workspace() {
-            pixi run -e dev python -m conda workspace --file gpu/conda.toml "$@"
+            pixi run -e dev python -m conda workspace \
+              --file tests/fixtures/gpu/conda.toml "$@"
           }
           workspace lock
           workspace image -e default --platform linux-64 --builder ci -t gpu --load -- env
           docker run --rm gpu | tee output.txt
           grep -Fx 'NVIDIA_REQUIRE_CUDA=cuda>=12.4' output.txt
           ! grep CONDA_OVERRIDE output.txt
-
       - name: Run the example in Apptainer
         working-directory: examples/container
         run: |

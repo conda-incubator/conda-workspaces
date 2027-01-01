@@ -220,7 +220,7 @@ class WorkspaceImage:
             *resolved.conda_dependencies.values(),
             *resolved.system_requirement_specs(),
         ]
-        # Conda also accepts other text as exact, which could add Dockerfile lines.
+        # Conda accepts more than numbers here, even text that adds Dockerfile lines.
         if not re.fullmatch(r"[0-9]+(\.[0-9]+)*", cuda or "") and (
             cuda or any(spec.name == "__cuda" for spec in requirements)
         ):
@@ -385,7 +385,7 @@ class WorkspaceImage:
             "--file",
             str(PurePosixPath(self.workspace) / manifest),
             "install",
-            # Already checked. Other environments may need another CUDA version.
+            # --locked would check every environment against one CUDA version.
             "--frozen",
             "--yes",
             "--environment",
@@ -443,7 +443,7 @@ class WorkspaceImage:
                 ),
                 "COPY tools /build",
                 "ENV PYTHONPATH=/build",
-                # Builders rarely have a GPU. Conda still checks everything else.
+                # The builder may have no GPU. Conda still checks everything else.
                 *([f'ENV CONDA_OVERRIDE_CUDA="{self.cuda}"'] if self.cuda else []),
                 'WORKDIR "/build"',
                 "RUN " + json.dumps([*install, "--download-only"]),

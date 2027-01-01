@@ -96,11 +96,11 @@ RUN --network=none /opt/conda/bin/python -m conda workspace install \
     --frozen -e runtime --platform linux-64
 ```
 
-`conda workspace image` checks that the lockfile matches the manifest before it
-starts the build, so both phases use `--frozen`. The first phase fetches the
-packages without creating an environment. The second installs the locked
-environment with networking disabled. The generated commands use the selected
-manifest, environment, and platform.
+`conda workspace image` has already checked the selected environment in the
+lockfile against the manifest, so both phases use `--frozen`. The first phase
+fetches the packages without creating an environment. The second installs them with
+networking disabled. The generated commands use the selected manifest, environment,
+and platform.
 `conda_workspaces.image_entrypoint` then renders the runtime activation wrapper.
 
 The base must not already contain the selected workspace path, such as
@@ -145,44 +145,45 @@ passwords or tokens. Pass those when you start the container.
 
 ## Build for NVIDIA GPUs
 
-Declare the CUDA version that the environment needs in the manifest, then lock
-and build as usual. The machine that builds the image doesn't need a GPU:
+You can build an image for CUDA on a machine without a GPU. Declare the CUDA
+version in the manifest, then lock and build as usual:
 
 ```toml
 [system-requirements]
 cuda = "12.4"
 ```
 
-You can also set `cuda` on an entry in
-[`platforms`](../reference/conda-toml-spec.md). It overrides this table.
+A `cuda` version on an entry in [`platforms`](../reference/conda-toml-spec.md)
+works too, and takes precedence.
 
-The build treats the declared version as available when it checks the locked
-packages. All other checks stay the same. The command stops before building if
-the environment needs CUDA and the manifest declares no exact version, or if a
-locked package doesn't accept the declared one. A package whose install script
-uses the GPU still can't be installed without one.
+The build assumes that this CUDA version is available and checks everything else
+as usual. If the environment needs CUDA and the manifest has no exact version, the
+command stops before it builds anything. It also stops if a locked package doesn't
+work with the declared version. Packages that use the GPU while they install still
+need one.
 
-The default base image works, because the packages in the environment provide the
-CUDA libraries. Only the driver comes from the host. It has to support the
-declared version or a newer one. For Docker, the host also needs the
-[NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html).
-Give the container access to the GPUs when you start it:
+You don't need a special base image. The CUDA libraries come from the packages in
+the environment, and the host only provides the driver, which has to support the
+declared version or a newer one. To use Docker, install the
+[NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html)
+on the host and give the container access to the GPUs:
 
 ```bash
 docker run --rm --gpus all myapp:latest
 ```
 
 With Apptainer, add `--nv` to the command in
-[Run with Apptainer](#run-with-apptainer). On WSL, `--nv` alone doesn't find the
-GPU, so also add these options:
+[Run with Apptainer](#run-with-apptainer). On WSL, `--nv` doesn't find the GPU by
+itself, so add these options too:
 
 ```bash
 --bind /dev/dxg --bind /usr/lib/wsl --env LD_LIBRARY_PATH=/usr/lib/wsl/lib
 ```
 
-The image stores the declared version in `NVIDIA_REQUIRE_CUDA`. NVIDIA's runtime
-hook for Docker doesn't start the container if the driver is too old. Docker with
-CDI and Apptainer's `--nv` don't check it, so the program fails later instead.
+The image stores the declared version in `NVIDIA_REQUIRE_CUDA`. If Docker uses
+NVIDIA's runtime hook, it won't start the container with a driver that is too old.
+Docker with CDI and Apptainer's `--nv` start it anyway, and your program may fail
+when it uses the GPU.
 
 ## Extend the image
 
