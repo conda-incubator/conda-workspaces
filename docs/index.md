@@ -235,6 +235,7 @@ configuration
 reference/conda-toml-spec
 reference/conda-lock
 reference/archive-receipts
+reference/workspace-publications
 reference/format-aliases
 ```
 
