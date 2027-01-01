@@ -415,39 +415,3 @@ def test_parse_workspace_environment_directory(
         assert ctx.env_prefix("default") == (
             tmp_path / (envs_dir or ".conda/envs") / "default"
         )
-
-
-@pytest.mark.parametrize(
-    ("parser_class", "filename"),
-    [
-        (CondaTomlParser, "conda.toml"),
-        (PixiTomlParser, "pixi.toml"),
-    ],
-    ids=["conda", "pixi"],
-)
-def test_non_pyproject_parsers_have_no_project_dependency_origin(
-    tmp_path: Path,
-    parser_class: type[ManifestParser],
-    filename: str,
-) -> None:
-    path = tmp_path / filename
-    path.write_text(
-        '[workspace]\nname = "example"\nchannels = ["conda-forge"]\n'
-        'platforms = ["linux-64"]\n[dependencies]\npython = ">=3.11"\n',
-        encoding="utf-8",
-    )
-    parser = parser_class()
-    config = parser.parse(path)
-    data = parser.load_toml(path).unwrap()
-
-    assert (
-        parser.project_dependency_origin(
-            config,
-            data,
-            config.environments["default"],
-            "dependencies",
-            "python",
-            "linux-64",
-        )
-        is None
-    )

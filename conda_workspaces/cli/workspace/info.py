@@ -17,7 +17,7 @@ from ...envs import get_environment_info, list_installed_packages
 from ...exceptions import WorkspaceParseError
 from ...lockfile import lockfile_status
 from ...manifests import find_parser
-from ...models import LockfileStatus, redact_channel_name, redact_url_text
+from ...models import Feature, LockfileStatus, redact_channel_name, redact_url_text
 from ...resolver import known_platforms, resolve_all_environments, resolve_environment
 from .. import status
 from . import workspace_context_from_args
@@ -33,7 +33,6 @@ if TYPE_CHECKING:
     import tomlkit
 
     from ...context import WorkspaceContext
-    from ...manifests.base import ProjectDependencyOrigin
     from ...models import WorkspaceConfig
 
 
@@ -248,9 +247,7 @@ def _environment_details(
 ) -> list[dict[str, object]]:
     """Return complete environment composition for structured workspace info."""
     manifest_path = Path(config.manifest_path)
-    parser = find_parser(manifest_path)
-    document = parser.load_toml(manifest_path)
-    data = document.unwrap()
+    document = find_parser(manifest_path).load_toml(manifest_path)
     source, namespace = workspace_toml_source(
         document,
         manifest_path,
@@ -262,20 +259,13 @@ def _environment_details(
             "Could not locate the selected workspace tables",
         )
 
+    requires_python = config.features[Feature.DEFAULT_NAME].requires_python
     details: list[dict[str, object]] = []
     for env_name, environment in config.environments.items():
         base = resolve_environment(config, env_name)
         resolutions = []
         for platform in base.target_platforms(fallback=ctx.platform):
             resolved = resolve_environment(config, env_name, platform)
-            subdir = resolved.platform_subdir(platform)
-            python = resolved.conda_dependencies.get("python")
-            origins = parser.project_dependency_origins(
-                config,
-                data,
-                environment,
-                platform,
-            )
             locations: dict[str, dict[str, DependencyLocation]] = {
                 "dependencies": {},
                 "pypi-dependencies": {},
@@ -285,56 +275,39 @@ def _environment_details(
                     config, environment, platform, dependency_key
                 ):
                     table = location.find_table(source)
-                    if table is None:
-                        continue
-                    entries = table.get(dependency_key, {})
-                    if dependency_key == "pypi-dependencies":
-                        parsed = location.pypi_dependencies(config)
-                        entries = [
-                            name
-                            for name in entries
-                            if (dependency := parsed.get(name)) is not None
-                            and dependency.for_platform(subdir, python) is not None
-                        ]
-                    winners.update(dict.fromkeys(entries, location))
-
-            def detail(
-                dependency_key: str,
-                name: str,
-                spec: object,
-            ) -> dict[str, object]:
-                location = locations[dependency_key].get(name)
-                origin = (
-                    origins.get((dependency_key, name)) if location is None else None
-                )
-                return _dependency_detail(
-                    source,
-                    namespace,
-                    config,
-                    dependency_key,
-                    name,
-                    spec,
-                    location,
-                    origin,
-                )
-
+                    if table is not None:
+                        winners.update(
+                            dict.fromkeys(table.get(dependency_key, {}), location)
+                        )
             resolutions.append(
                 {
                     "platform": platform,
                     "subdir": resolved.platform_subdir(platform),
                     "conda_dependencies": {
-                        name: detail(
+                        name: _dependency_detail(
+                            source,
+                            namespace,
+                            config,
                             "dependencies",
                             name,
                             redact_url_text(dep.conda_build_form()),
+                            locations["dependencies"].get(name),
+                            ("[project] requires-python", None)
+                            if dep is requires_python
+                            else None,
                         )
                         for name, dep in resolved.conda_dependencies.items()
                     },
                     "pypi_dependencies": {
-                        name: detail(
+                        name: _dependency_detail(
+                            source,
+                            namespace,
+                            config,
                             "pypi-dependencies",
                             name,
                             dep.redacted().to_toml(),
+                            locations["pypi-dependencies"].get(name),
+                            dep.origin,
                         )
                         for name, dep in resolved.pypi_dependencies.items()
                     },
@@ -369,45 +342,45 @@ def _dependency_detail(
     name: str,
     spec: object,
     location: DependencyLocation | None,
-    origin: ProjectDependencyOrigin | None = None,
+    origin: tuple[str, str | None] | None,
 ) -> dict[str, object]:
     """Return one resolved dependency and its winning manifest declaration."""
-    if location is not None:
-        provenance: dict[str, object] = {
-            "source": "workspace",
-            "table": location.table_name(dependency_key, namespace),
-            "location": {
-                "environment": location.environment,
-                "feature": location.feature,
-                "platform": location.platform,
+    if origin is not None:
+        table, feature = origin
+        return {
+            "spec": spec,
+            "provenance": {
+                "source": "project",
+                "table": table,
+                "location": {"environment": None, "feature": feature, "platform": None},
             },
         }
-        table = location.find_table(source)
-        dependency_table = table.get(dependency_key, {}) if table is not None else {}
-        declaration = dependency_table.get(name)
-        if (
-            dependency_key == "dependencies"
-            and isinstance(declaration, (TomlTable, InlineTable, OutOfOrderTableProxy))
-            and declaration.get("workspace") is True
-        ):
-            provenance["inherited_from"] = DependencyLocation().table_name(
-                "dependencies",
-                (*namespace, "workspace"),
-            )
-    elif origin is not None:
-        provenance = {
-            "source": "project",
-            "table": origin.table,
-            "location": {
-                "environment": None,
-                "feature": origin.feature,
-                "platform": None,
-            },
-        }
-    else:
+    if location is None:
         raise WorkspaceParseError(
             config.manifest_path,
             f"Could not locate the declaration for dependency '{name}'",
+        )
+
+    provenance = {
+        "source": "workspace",
+        "table": location.table_name(dependency_key, namespace),
+        "location": {
+            "environment": location.environment,
+            "feature": location.feature,
+            "platform": location.platform,
+        },
+    }
+    table = location.find_table(source)
+    dependency_table = table.get(dependency_key, {}) if table is not None else {}
+    declaration = dependency_table.get(name)
+    if (
+        dependency_key == "dependencies"
+        and isinstance(declaration, (TomlTable, InlineTable, OutOfOrderTableProxy))
+        and declaration.get("workspace") is True
+    ):
+        provenance["inherited_from"] = DependencyLocation().table_name(
+            "dependencies",
+            (*namespace, "workspace"),
         )
     return {
         "spec": spec,

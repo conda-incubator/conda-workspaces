@@ -418,10 +418,13 @@ from standard Python metadata. `[project] requires-python` supplies `python`;
 `[project.optional-dependencies] <extra>` and `[dependency-groups] <group>`
 supply the feature that lists the extra or group. `location.feature` is the
 receiving feature, or `null` for the default feature, and `location.environment`
-and `location.platform` are `null`. Workspace declarations win when a
-dependency also appears in workspace tables. Project locations are
-informational and do not work as selectors for `workspace remove` or
-`workspace update`.
+and `location.platform` are `null`. Project locations are informational and do
+not work as selectors for `workspace remove` or `workspace update`.
+
+A workspace `python` dependency replaces `requires-python`. Version limits for a
+PyPI package add up instead, so `spec` can include limits from tables that
+`table` does not name. `table` is the workspace table if one applies, and
+otherwise the last project table that lists the package.
 
 `inherited_from` appears only when the winning conda declaration uses
 `{ workspace = true }`. In that case, `location` still identifies the

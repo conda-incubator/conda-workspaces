@@ -17,10 +17,10 @@ from ...models import Environment, Feature
 from ...resolver import resolve_environment
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Mapping
+    from collections.abc import Iterator
     from typing import Any
 
-    from ...models import PyPIDependency, WorkspaceConfig
+    from ...models import WorkspaceConfig
 
 
 @dataclass(frozen=True)
@@ -135,21 +135,6 @@ class DependencyLocation:
         ):
             return current
         return None
-
-    def pypi_dependencies(
-        self,
-        config: WorkspaceConfig,
-    ) -> Mapping[str, PyPIDependency]:
-        """Return the parsed PyPI table at this location."""
-        if self.environment is not None:
-            owner: Feature | Environment = config.environments[self.environment]
-        elif self.feature is not None:
-            owner = config.features[self.feature]
-        else:
-            owner = config.features[Feature.DEFAULT_NAME]
-        if self.platform is None:
-            return owner.pypi_dependencies
-        return owner.target_pypi_dependencies.get(self.platform, {})
 
     @classmethod
     def precedence(

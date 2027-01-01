@@ -7,13 +7,12 @@ from io import StringIO
 from typing import TYPE_CHECKING
 
 import pytest
-import tomlkit
 from conda.exceptions import ArgumentError, CondaValueError
 from rich.console import Console
 
-from conda_workspaces.cli.workspace.info import _dependency_detail, execute_info
+from conda_workspaces.cli.workspace.info import execute_info
 from conda_workspaces.exceptions import WorkspaceParseError
-from conda_workspaces.models import LockfileStatus, WorkspaceConfig
+from conda_workspaces.models import LockfileStatus
 
 from ..conftest import make_args
 
@@ -462,7 +461,7 @@ dependencies = ["requests>=2"]
 [project.optional-dependencies]
 test = ["coverage[toml]", "pytest>=8", "requests<3"]
 all = ["my.app[test,docs]", "urllib3<3"]
-docs = ["sphinx"]
+Docs = ["sphinx"]
 overlap = ["extra-only", "shared>=1"]
 
 [dependency-groups]
@@ -515,7 +514,7 @@ overlap = ["overlap"]
         "[project.optional-dependencies] test"
     )
     assert dev_pypi["sphinx"]["provenance"]["table"] == (
-        "[project.optional-dependencies] docs"
+        "[project.optional-dependencies] Docs"
     )
     assert dev_pypi["urllib3"]["provenance"]["table"] == (
         "[project.optional-dependencies] all"
@@ -641,19 +640,88 @@ def test_info_json_workspace_declaration_wins_over_project_metadata(
     }
 
 
-def test_info_dependency_detail_requires_workspace_or_project_origin() -> None:
+@pytest.mark.parametrize(
+    ("tables", "expected"),
+    [
+        (
+            """\
+dependencies = ["requests>=2"]
+[tool.conda.pypi-dependencies]
+requests = { version = ">=1", env-markers = "python_version < '3.12'" }
+""",
+            {"[tool.conda.pypi-dependencies]", "[project] dependencies"},
+        ),
+        (
+            """\
+dependencies = ["pyyaml>=5; python_version < '3.12'"]
+[tool.conda.pypi-dependencies]
+PyYAML = ">=6"
+""",
+            {"[tool.conda.pypi-dependencies]", "[project] dependencies"},
+        ),
+        (
+            """\
+dependencies = ["ruamel.yaml>=0.17; python_version < '3.12'"]
+[tool.conda.pypi-dependencies]
+"ruamel.yaml" = ">=0.18"
+""",
+            {"[tool.conda.pypi-dependencies]", "[project] dependencies"},
+        ),
+        (
+            """\
+dependencies = ["requests>=2"]
+[tool.conda.pypi-dependencies]
+requests = ">=1"
+[tool.conda.feature.windows.pypi-dependencies]
+requests = { version = ">=5", env-markers = "sys_platform == 'win32'" }
+[tool.conda.environments]
+default = ["windows"]
+""",
+            {"[project] dependencies"},
+        ),
+    ],
+    ids=["workspace-marker", "spelling", "dotted-name", "inapplicable-override"],
+)
+def test_info_json_mixed_pypi_declarations_name_their_tables(
+    pyproject_info_details,
+    tables: str,
+    expected: set[str],
+) -> None:
+    details = pyproject_info_details(
+        "conda",
+        f"""\
+[project]
+name = "pkg"
+requires-python = ">=3.10"
+{tables}
+[tool.conda.workspace]
+channels = ["conda-forge"]
+platforms = ["linux-64"]
+""",
+    )
+
+    pypi = details["default"]["resolutions"][0]["pypi_dependencies"]
+    assert {entry["provenance"]["table"] for entry in pypi.values()} == expected
+
+
+def test_info_json_does_not_credit_unused_requires_python(
+    pyproject_info_details,
+) -> None:
     with pytest.raises(
-        WorkspaceParseError,
-        match="Could not locate the declaration for dependency 'missing'",
+        WorkspaceParseError, match="declaration for dependency 'python'"
     ):
-        _dependency_detail(
-            tomlkit.document(),
-            (),
-            WorkspaceConfig(manifest_path="pyproject.toml"),
-            "dependencies",
-            "missing",
-            "*",
-            None,
+        pyproject_info_details(
+            "conda",
+            """\
+[project]
+name = "pkg"
+requires-python = ">=3.10"
+[tool.conda.feature.default.dependencies]
+python = "3.12.*"
+[tool.conda.workspace]
+channels = ["conda-forge"]
+platforms = ["linux-64"]
+""",
         )
 
 
