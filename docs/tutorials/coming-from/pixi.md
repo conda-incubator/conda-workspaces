@@ -217,14 +217,17 @@ solver's `__<pkg> >=<version>` spec matches the virtual package record.
 `[system-requirements]` or `CONDA_OVERRIDE_*` when you need them. The
 `[system-requirements]` manifest form is shared with pixi. `CONDA_OVERRIDE_*` is conda-specific.
 
+Platform entries can also use `cuda = { driver = "12.0", arch = "8.6" }` and
+`amdgpu`, as in pixi. pixi detects these GPU packages itself. conda needs a
+plugin for all of them except `__cuda`. See the
+[specification](../../reference/conda-toml-spec.md) for details.
+
 ## What's not supported
 
 Some pixi-only concepts don't apply to conda-workspaces:
 
 - `[package]` / pixi-build: use conda-build instead
 - `[host-dependencies]` / `[build-dependencies]`: part of pixi-build
-- `amdgpu` in `[workspace].platforms`: conda can't provide the `__amdgpu`
-  virtual package
 - `deno_task_shell`: conda-workspaces uses native platform shells
 - `solve-group`: accepted for compatibility but has no effect (conda's
   solver operates on a single environment at a time)

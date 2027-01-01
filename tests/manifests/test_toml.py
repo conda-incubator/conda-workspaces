@@ -678,8 +678,10 @@ def test_v1_schema_envs_dir_matches_runtime(
         ({"subdir": "linux-64", "cuda": {"arch": "8.6"}}, False),
         ({"subdir": "linux-64", "cuda": {"driver": "12", "drivers": "x"}}, False),
         ({"subdir": "linux-64", "cuda": {"driver": 12}}, False),
-        ({"subdir": "linux-64", "amdgpu": True}, False),
-        ({"subdir": "linux-64", "amdgpu": "gfx90a"}, False),
+        ({"subdir": "linux-64", "amdgpu": True}, True),
+        ({"subdir": "linux-64", "amdgpu": "gfx90a"}, True),
+        ({"subdir": "linux-64", "amdgpu": False}, False),
+        ({"subdir": "linux-64", "amdgpu": "9.0.10"}, False),
     ],
     ids=[
         "subdir",
@@ -696,6 +698,8 @@ def test_v1_schema_envs_dir_matches_runtime(
         "cuda-number",
         "amdgpu-true",
         "amdgpu-target",
+        "amdgpu-false",
+        "amdgpu-version",
     ],
 )
 def test_v1_schema_platform_keys_match_runtime(
@@ -728,9 +732,11 @@ def schema_accepts(definitions: dict, definition: dict | bool, value: object) ->
     if "oneOf" in definition:
         matches = [schema_accepts(definitions, o, value) for o in definition["oneOf"]]
         return matches.count(True) == 1
+    if "const" in definition:
+        return value is definition["const"]
     match definition["type"], value:
         case "string", str():
-            return True
+            return re.search(definition.get("pattern", ""), value) is not None
         case "array", list():
             items = definition["items"]
             return all(schema_accepts(definitions, items, item) for item in value)

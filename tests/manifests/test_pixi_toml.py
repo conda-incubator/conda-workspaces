@@ -194,27 +194,44 @@ platforms = ["linux-64-cuda-12-0", "jetson-nano"]
 
 
 @pytest.mark.parametrize(
-    ("cuda", "name", "requirements"),
+    ("requirement", "name", "requirements"),
     [
         (
-            '{ driver = "12.0", arch = "8.6" }',
+            'cuda = { driver = "12.0", arch = "8.6" }',
             "linux-64-cuda-12-0-cuda-arch-8-6",
             {"cuda": "12.0", "__cuda_arch": "8.6"},
         ),
-        ('{ driver = "12.0" }', "linux-64-cuda-12-0", {"cuda": "12.0"}),
+        ('cuda = { driver = "12.0" }', "linux-64-cuda-12-0", {"cuda": "12.0"}),
+        ("amdgpu = true", "linux-64-amdgpu-0", {"__amdgpu": "0"}),
+        (
+            'amdgpu = "gfx90a"',
+            "linux-64-amdgpu-0-amdgpu-arch-9-0-10",
+            {"__amdgpu": "0", "__amdgpu_arch": "9.0.10"},
+        ),
+        (
+            'archspec = "x86_64_v3", amdgpu = "gfx1100"',
+            "linux-64-amdgpu-0-archspec-x86-64-v3-amdgpu-arch-11-0-0",
+            {"archspec": "x86_64_v3", "__amdgpu": "0", "__amdgpu_arch": "11.0.0"},
+        ),
     ],
-    ids=["driver-and-arch", "driver"],
+    ids=[
+        "cuda-driver-and-arch",
+        "cuda-driver",
+        "amdgpu-true",
+        "amdgpu-target",
+        "amdgpu-name-order",
+    ],
 )
-def test_parse_rich_platform_cuda_table(
-    tmp_path: Path, cuda: str, name: str, requirements: dict[str, str]
+def test_parse_rich_platform_gpu_requirements(
+    tmp_path: Path, requirement: str, name: str, requirements: dict[str, str]
 ) -> None:
     path = tmp_path / "pixi.toml"
     path.write_text(
         f"""\
 [workspace]
-name = "cuda-table-test"
+name = "gpu-requirement-test"
 channels = ["conda-forge"]
-platforms = [{{ subdir = "linux-64", cuda = {cuda} }}]
+platforms = [{{ subdir = "linux-64", {requirement} }}]
 """,
         encoding="utf-8",
     )
@@ -284,14 +301,24 @@ platforms = [{{ subdir = "linux-64", cuda = {cuda} }}]
             id="cuda-number",
         ),
         pytest.param(
-            '  { subdir = "linux-64", amdgpu = true },',
-            "`amdgpu` is not supported",
-            id="amdgpu-true",
+            '  { subdir = "linux-64", amdgpu = false },',
+            "`amdgpu` must be `true` or an AMDGPU target name",
+            id="amdgpu-false",
         ),
         pytest.param(
-            '  { subdir = "linux-64", amdgpu = "gfx90a" },',
-            "`amdgpu` is not supported",
-            id="amdgpu-target",
+            '  { subdir = "linux-64", amdgpu = "9.0.10" },',
+            "`amdgpu` must be `true` or an AMDGPU target name",
+            id="amdgpu-version",
+        ),
+        pytest.param(
+            '  { subdir = "linux-64", amdgpu = "gfx90a:xnack-" },',
+            "`amdgpu` must be `true` or an AMDGPU target name",
+            id="amdgpu-target-feature",
+        ),
+        pytest.param(
+            '  { subdir = "linux-64", amdgpu = { arch = "gfx90a" } },',
+            "`amdgpu` must be `true` or an AMDGPU target name",
+            id="amdgpu-table",
         ),
     ],
 )

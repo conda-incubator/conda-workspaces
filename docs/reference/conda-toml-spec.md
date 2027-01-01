@@ -157,8 +157,14 @@ declares the driver version as `__cuda` and the compute capability as
 conda. On a machine without a matching GPU, also set `CONDA_OVERRIDE_CUDA` and
 `CONDA_OVERRIDE_CUDA_ARCH`.
 
-Pixi's `amdgpu` key is an error, because conda can't provide the `__amdgpu` and
-`__amdgpu_arch` virtual packages.
+`amdgpu = true` declares an AMD GPU as `__amdgpu`. A target name such as
+`amdgpu = "gfx90a"` also declares its ISA version as `__amdgpu_arch`, here
+`9.0.10`. Solving needs a conda plugin that provides these packages. We don't
+know of one yet. Without it, locking such a platform fails with "packages not
+found", and so does `conda workspace lock`, which locks all platforms. You can
+still lock another platform with
+`conda workspace lock --platform linux-64 --output conda.lock` and install it
+with `conda workspace install --frozen`.
 
 ### `[workspace.archive]`
 
