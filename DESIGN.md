@@ -405,7 +405,8 @@ Two mechanisms keep each solve targeted at the right subdir:
 
 Users can still influence virtual packages through the usual channels:
 
-- Per-feature `[system-requirements]` entries are translated into
+- Per-feature `[system-requirements]` entries that apply to the target's
+  operating system are translated into
   `MatchSpec("__<name> >=<version>")` and fed to the solver (see
   `envs._apply_system_requirements`).
 - `CONDA_OVERRIDE_*` environment variables are honoured because they

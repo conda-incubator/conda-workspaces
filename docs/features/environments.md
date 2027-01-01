@@ -300,7 +300,8 @@ glibc = "2.17"
 System requirements are added as virtual package constraints
 (`__cuda >=12`, `__glibc >=2.17`) during environment solving. This
 ensures the solver only picks packages compatible with the declared
-system capabilities.
+system capabilities. Each one only applies to platforms that can have it:
+`glibc` to Linux, and `cuda` to Linux and Windows.
 
 ## Channel priority
 

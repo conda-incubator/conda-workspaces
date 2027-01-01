@@ -74,6 +74,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 - Accept `subdir` in `[workspace].platforms` tables, the key that pixi's
   documentation uses. Manifests with it failed to load. `platform` still works,
   but an entry that sets both is an error, as in pixi.
+- Apply `[system-requirements]` only to platforms that can have them, as in pixi.
+  With `libc = "2.28"`, `conda workspace lock` failed for macOS and Windows with
+  "packages not found". The same happened with `macos` and `windows` entries on
+  other systems, and with `cuda` on macOS.
 - `conda workspace info --json` now reports dependencies from standard
   `pyproject.toml` metadata instead of failing. Provenance adds `source`
   (`workspace` or `project`), and `location` is `null` for `project`. (#265)
