@@ -37,6 +37,10 @@ description = "Run all checks"
 Running `conda task run check` resolves the full dependency graph and
 runs each task in order.
 
+If a task fails, the remaining tasks don't run, and `conda task run`
+exits with the exit code of the failed task. A task ended by a signal gives 128
+plus the signal number, such as 143 for `SIGTERM`.
+
 ## Task aliases
 
 Tasks with no `cmd` that only list dependencies act as aliases:
