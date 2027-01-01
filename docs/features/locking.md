@@ -98,6 +98,23 @@ packages:
     # ...
 ```
 
+## Preview changes
+
+`--dry-run` solves without writing and lists the packages that would be
+added (`+`), removed (`-`) or changed (`~`):
+
+```console
+$ conda workspace lock --dry-run
+...
+Would update conda.lock
+  default on linux-64: + ca-certificates 2026.11.12 hbd8a1cb_0 (conda-forge)
+  default on linux-64: ~ tzdata 2026d h5d301ff_0 (conda-forge) -> 2026e h5d301ff_0 (conda-forge)
+```
+
+If nothing would change, it says that `conda.lock` is up to date. This also
+works with `--merge`. Add `--json` to get the
+[changes as data](../reference/cli.md).
+
 ## Automatic lockfile management
 
 `conda workspace install` checks whether the lockfile satisfies the
@@ -221,6 +238,7 @@ names the file and writes nothing.
 manifest=$(sha256sum conda.toml | cut -d' ' -f1)
 lock=$(sha256sum conda.lock | cut -d' ' -f1)
 conda workspace lock --output proposal.lock
+conda workspace lock --merge proposal.lock --dry-run
 
 # After the review
 conda workspace lock --merge proposal.lock \

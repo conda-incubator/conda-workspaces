@@ -14,6 +14,7 @@ from ...exceptions import CondaWorkspacesError, EnvironmentNotFoundError
 from ...lockfile import (
     MAX_LOCKFILE_BYTES,
     generate_lockfile,
+    lockfile_changes,
     lockfile_path,
     merge_lockfiles,
 )
@@ -52,6 +53,34 @@ def execute_lock(args: argparse.Namespace, *, console: Console | None = None) ->
     publication = (
         None if dry_run else WorkspacePublication.from_current_manifest(ctx, "lock")
     )
+
+    rendered: list[str] = []
+
+    def finish(path: Path) -> int:
+        label = f"[bold]{status.escape_for_console(path.name)}[/bold]"
+        if not dry_run:
+            console.print(f"[bold cyan]Updated[/bold cyan] {label}")
+            return 0
+        changes = lockfile_changes(ctx, path, rendered[0])
+        args.json_result = {"changes": changes or []}
+        if changes is None:
+            console.print(f"{label} is up to date")
+            return 0
+        console.print(f"[bold cyan]Would update[/bold cyan] {label}")
+        for change in changes:
+            old, new = change["old"], change["new"]
+            sign = "+" if old is None else "-" if new is None else "~"
+            packages = " -> ".join(
+                f"{package['version']} {package['build']} ({package['channel']})"
+                for package in (old, new)
+                if package is not None
+            )
+            line = (
+                f"{change['environment']} on {change['platform']}:"
+                f" {sign} {change['name']} {packages}"
+            )
+            console.print(f"  {status.escape_for_console(line)}", soft_wrap=True)
+        return 0
 
     if merge_patterns:
         if env_name or requested_platforms or skip_unsolvable or output_path:
@@ -123,12 +152,12 @@ def execute_lock(args: argparse.Namespace, *, console: Console | None = None) ->
                 ctx,
                 dry_run=dry_run,
                 publish_lockfile=(
-                    publication.publish_lockfile if publication is not None else None
+                    publication.publish_lockfile
+                    if publication is not None
+                    else rendered.append
                 ),
             )
-        action = "Would update" if dry_run else "Updated"
-        console.print(f"[bold cyan]{action}[/bold cyan] [bold]conda.lock[/bold]")
-        return 0
+        return finish(lockfile_path(ctx))
 
     if expect_manifest is not None or expect_lock is not None:
         raise CondaValueError("--expect-manifest and --expect-lock require --merge.")
@@ -217,16 +246,11 @@ def execute_lock(args: argparse.Namespace, *, console: Console | None = None) ->
             output_path=output_path,
             dry_run=dry_run,
             publish_lockfile=(
-                publication.publish_lockfile
-                if publication is not None and canonical_output
+                rendered.append
+                if publication is None
+                else publication.publish_lockfile
+                if canonical_output
                 else None
             ),
         )
-    target_label = output_path.name if output_path is not None else "conda.lock"
-    action = "Would update" if dry_run else "Updated"
-    console.print(
-        f"[bold cyan]{action}[/bold cyan] "
-        f"[bold]{status.escape_for_console(target_label)}[/bold]"
-    )
-
-    return 0
+    return finish(output_path if output_path is not None else canonical_path)

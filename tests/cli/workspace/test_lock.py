@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from contextlib import contextmanager
 from io import StringIO
 from pathlib import Path
@@ -10,9 +11,11 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 import pytest
+from conda.base.context import reset_context
 from conda.exceptions import CondaValueError
 from rich.console import Console
 
+from conda_workspaces.cli.main import execute_workspace
 from conda_workspaces.cli.workspace.lock import execute_lock
 from conda_workspaces.exceptions import (
     CondaWorkspacesError,
@@ -27,6 +30,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Generator
 
     from tests.conftest import SnapshotTree
+
+EMPTY_LOCK = "version: 1\nenvironments: {}\npackages: []\n"
 
 _DEFAULTS = {
     "manifest_file": None,
@@ -78,6 +83,8 @@ def capture_generate_lockfile(monkeypatch: pytest.MonkeyPatch):
                 "publish_lockfile": publish_lockfile,
             }
         )
+        if dry_run:
+            publish_lockfile(EMPTY_LOCK)
 
     monkeypatch.setattr(
         "conda_workspaces.cli.workspace.lock.generate_lockfile", fake_generate
@@ -376,7 +383,7 @@ def test_lock_merge_dispatches_to_merge_lockfiles(
     def fake_merge(paths, ctx, *, dry_run=False, publish_lockfile=None):
         seen_paths.append(list(paths))
         assert dry_run is expected_dry_run
-        assert callable(publish_lockfile) is not dry_run
+        publish_lockfile(EMPTY_LOCK)
         return pixi_workspace / "conda.lock"
 
     expected_dry_run = dry_run
@@ -465,9 +472,7 @@ def reviewed_merge(
     (pixi_workspace / "proposal.lock").write_text("proposal", encoding="utf-8")
     monkeypatch.setattr(
         "conda_workspaces.cli.workspace.lock.merge_lockfiles",
-        lambda paths, ctx, *, dry_run, publish_lockfile: (
-            None if dry_run else publish_lockfile("merged")
-        ),
+        lambda paths, ctx, *, dry_run, publish_lockfile: publish_lockfile(EMPTY_LOCK),
     )
     expected = {
         "expect_manifest": hashlib.sha256(
@@ -501,7 +506,7 @@ def test_lock_merge_accepts_expected_state(
     assert reviewed_merge(dry_run=dry_run, **overrides) == 0
 
     if not dry_run:
-        assert lock.read_text(encoding="utf-8") == "merged"
+        assert lock.read_text(encoding="utf-8") == EMPTY_LOCK
 
 
 @pytest.mark.parametrize("dry_run", [False, True], ids=["write", "dry-run"])
@@ -637,6 +642,154 @@ def test_lock_rejects_symlinked_manifest(
 
     assert linked_boundary.is_symlink()
     assert capture_generate_lockfile == []
+
+
+@pytest.fixture
+def lock_content() -> Callable[..., str]:
+    """Render a ``linux-64`` lock from ``name=(version, channel)`` arguments."""
+
+    def render(**packages: tuple[str, str]) -> str:
+        urls = [
+            f"https://conda.anaconda.org/{channel}/noarch/{name}-{version}-0.conda"
+            for name, (version, channel) in packages.items()
+        ]
+        return json.dumps(
+            {
+                "version": 1,
+                "environments": {
+                    "default": {
+                        "channels": [
+                            {"url": f"https://conda.anaconda.org/{channel}"}
+                            for channel in ("conda-forge", "bioconda")
+                        ],
+                        "packages": {"linux-64": [{"conda": url} for url in urls]},
+                    }
+                },
+                "packages": [{"conda": url, "sha256": "a" * 64} for url in urls],
+            }
+        )
+
+    return render
+
+
+@pytest.mark.usefixtures("reset_conda_context")
+@pytest.mark.parametrize("merge", [False, True], ids=["solve", "merge"])
+@pytest.mark.parametrize(
+    ("old", "expected", "text"),
+    [
+        pytest.param(
+            {"keep": ("1", "conda-forge"), "new": ("2", "conda-forge")},
+            [],
+            ["conda.lock is up to date"],
+            id="up-to-date",
+        ),
+        pytest.param(
+            {
+                "keep": ("1", "conda-forge"),
+                "new": ("1", "bioconda"),
+                "old": ("1", "conda-forge"),
+            },
+            [
+                ("new", ("1", "bioconda"), ("2", "conda-forge")),
+                ("old", ("1", "conda-forge"), None),
+            ],
+            [
+                "Would update conda.lock",
+                "default on linux-64: ~ new 1 0 (bioconda) -> 2 0 (conda-forge)",
+                "default on linux-64: - old 1 0 (conda-forge)",
+            ],
+            id="changed-removed",
+        ),
+        pytest.param(
+            None,
+            [
+                ("keep", None, ("1", "conda-forge")),
+                ("new", None, ("2", "conda-forge")),
+            ],
+            [
+                "Would update conda.lock",
+                "default on linux-64: + keep 1 0 (conda-forge)",
+                "default on linux-64: + new 2 0 (conda-forge)",
+            ],
+            id="missing",
+        ),
+    ],
+)
+def test_lock_dry_run_reports_changes(
+    pixi_workspace: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    snapshot_tree: SnapshotTree,
+    lock_content: Callable[..., str],
+    merge: bool,
+    old: dict[str, tuple[str, str]] | None,
+    expected: list[tuple],
+    text: list[str],
+) -> None:
+    monkeypatch.chdir(pixi_workspace)
+    content = lock_content(keep=("1", "conda-forge"), new=("2", "conda-forge"))
+    if old is not None:
+        (pixi_workspace / "conda.lock").write_text(
+            lock_content(**old), encoding="utf-8"
+        )
+    (pixi_workspace / "part.lock").write_text(content, encoding="utf-8")
+    monkeypatch.setattr(
+        "conda_workspaces.lockfile.render_lockfile", lambda *args, **kwargs: content
+    )
+    monkeypatch.setattr(
+        "conda_workspaces.cli.workspace.lock.merge_lockfiles",
+        lambda paths, ctx, *, dry_run, publish_lockfile: publish_lockfile(content),
+    )
+    before = snapshot_tree(pixi_workspace)
+    options = {"merge": ["part.lock"] if merge else None, "dry_run": True}
+
+    assert execute_lock(make_args(_DEFAULTS, **options)) == 0
+    output = capsys.readouterr().out.splitlines()
+    assert [line.strip() for line in output[-len(text) :]] == text
+
+    args = make_args(_DEFAULTS, subcmd="lock", json=True, **options)
+    reset_context(argparse_args=args)
+    assert execute_workspace(args) == 0
+    assert json.loads(capsys.readouterr().out) == {
+        "success": True,
+        "changes": [
+            {
+                "environment": "default",
+                "platform": "linux-64",
+                "name": name,
+                **{
+                    side: package
+                    and {"version": package[0], "build": "0", "channel": package[1]}
+                    for side, package in (("old", before_), ("new", after))
+                },
+            }
+            for name, before_, after in expected
+        ],
+    }
+    assert snapshot_tree(pixi_workspace) == before
+
+
+@pytest.mark.parametrize(
+    "existing",
+    [
+        pytest.param("not a lockfile", id="unreadable"),
+        pytest.param(EMPTY_LOCK.replace("{}", "{default: {}}"), id="other-metadata"),
+    ],
+)
+def test_lock_dry_run_replaces_unusable_or_different_lock(
+    pixi_workspace: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    capture_generate_lockfile: list[dict],
+    existing: str,
+) -> None:
+    """A lock that would be rewritten is never called up to date."""
+    monkeypatch.chdir(pixi_workspace)
+    (pixi_workspace / "conda.lock").write_text(existing, encoding="utf-8")
+
+    assert execute_lock(make_args(_DEFAULTS, dry_run=True)) == 0
+
+    assert "Would update conda.lock" in capsys.readouterr().out
 
 
 def test_lock_progress_does_not_emit_terminal_controls(

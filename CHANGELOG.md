@@ -12,6 +12,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
   They take the SHA-256 checksums of the files you reviewed. If either file has
   changed since, the merge fails and writes nothing. `--expect-lock missing`
   means there was no `conda.lock`. (#269)
+- Show what would change in `conda workspace lock --dry-run`, also with `--merge`.
+  It lists the packages added, removed and changed for each environment and
+  platform, or says that the lockfile is up to date. With `--json`, the result
+  has them in `changes`. (#267)
 - Read PEP 735 `[dependency-groups]` from `pyproject.toml`. An environment that
   lists a group name in its `features` gets the group's requirements as PyPI
   dependencies, including those from `include-group`. A group named `default`
