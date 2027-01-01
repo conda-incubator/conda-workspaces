@@ -249,6 +249,9 @@ def _apply_activation_scripts(prefix: Path, scripts: list[str]) -> None:
             expected_generation=destination_generation,
         ) as stream:
             stream.write(content)
+            # The writer makes new files private. Containers often run as another user.
+            if hasattr(os, "fchmod"):
+                os.fchmod(stream.fileno(), src.lstat().st_mode & 0o777)
         log.info(
             "Copied activation script: %s -> %s",
             escape_for_console(src),

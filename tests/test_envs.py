@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+import os
+import stat
 import sys
 import types
 from contextlib import contextmanager
@@ -1515,6 +1517,33 @@ def test_apply_activation_env(
     env_vars = pd.get_environment_env_vars()
     assert env_vars["MY_VAR"] == "hello"
     assert env_vars["OTHER"] == "world"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="requires POSIX permissions")
+@pytest.mark.parametrize(
+    ("mode", "existing_mode", "expected"),
+    [
+        (0o644, None, 0o644),
+        (0o600, None, 0o600),
+        (0o4755, None, 0o755),
+        (0o644, 0o600, 0o600),
+    ],
+    ids=["shared", "private", "setuid", "existing"],
+)
+def test_apply_activation_scripts_copies_permissions_to_new_files(
+    tmp_path: Path, mode: int, existing_mode: int | None, expected: int
+) -> None:
+    script = tmp_path / "setup.sh"
+    script.write_text("echo hello", encoding="utf-8")
+    script.chmod(mode)
+    installed = tmp_path / "env" / "etc" / "conda" / "activate.d" / "setup.sh"
+    installed.parent.mkdir(parents=True)
+    if existing_mode is not None:
+        installed.touch(existing_mode)
+
+    _apply_activation_scripts(tmp_path / "env", [str(script)])
+
+    assert stat.S_IMODE(installed.stat().st_mode) == expected
 
 
 def test_apply_activation_env_empty(
