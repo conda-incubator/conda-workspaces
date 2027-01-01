@@ -5147,7 +5147,7 @@ def test_virtual_package_overrides_lift_system_requirements(
 @pytest.fixture
 def machine_without_cuda(monkeypatch: pytest.MonkeyPatch) -> None:
     """Hide CUDA and any overrides the machine running the tests may have."""
-    for name in ("ARCHSPEC", "CUDA", "GLIBC", "LINUX"):
+    for name in ("ARCHSPEC", "CUDA", "CUDA_ARCH", "GLIBC", "LINUX"):
         monkeypatch.delenv(f"CONDA_OVERRIDE_{name}", raising=False)
     monkeypatch.setattr(
         "conda.plugins.virtual_packages.cuda.cached_cuda_version", lambda: NULL
@@ -5160,9 +5160,10 @@ def machine_without_cuda(monkeypatch: pytest.MonkeyPatch) -> None:
     [
         ({"cuda": "12"}, {"CONDA_OVERRIDE_CUDA": "12"}),
         ({"__cuda": "12"}, {"CONDA_OVERRIDE_CUDA": "12"}),
+        ({"__cuda_arch": "8.6"}, {"CONDA_OVERRIDE_CUDA_ARCH": "8.6"}),
         ({"archspec": "x86_64_v3"}, {"CONDA_OVERRIDE_ARCHSPEC": "x86_64_v3"}),
     ],
-    ids=["cuda", "dunder-cuda", "archspec"],
+    ids=["cuda", "dunder-cuda", "cuda-arch", "archspec"],
 )
 def test_virtual_package_overrides_use_declared_cuda_and_archspec(
     monkeypatch: pytest.MonkeyPatch,

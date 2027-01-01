@@ -201,11 +201,12 @@ class ResolvedEnvironment:
            ``__osx >= 10.15`` / ``>= 11.0`` for ``osx-64`` / ``osx-arm64``
            cross-compiles, presence-only ``__win`` for win targets).
 
-        ``__cuda`` and ``__archspec`` have no baseline. As in Pixi, a value
-        declared for them in the manifest is used on every host, so machines
-        with and without CUDA produce the same lockfile. An
+        ``__cuda``, ``__cuda_arch`` and ``__archspec`` have no baseline. As in
+        Pixi, a value declared for them in the manifest is used on every host,
+        so machines with and without CUDA produce the same lockfile. An
         ``override_virtual_packages`` entry in ``.condarc`` wins over it too.
         When host and target are of the same family, nothing else is returned.
+        ``__cuda_arch`` needs the ``nvidia-virtual-packages`` conda plugin.
         """
         from conda.base.context import context as conda_context
 
@@ -216,7 +217,7 @@ class ResolvedEnvironment:
             return ""
 
         baseline: dict[str, str] = {}
-        for name in ("cuda", "archspec"):
+        for name in ("cuda", "cuda_arch", "archspec"):
             version = self.system_requirement_version(name)
             if version and name not in conda_context.override_virtual_packages:
                 baseline[f"CONDA_OVERRIDE_{name.upper()}"] = version
