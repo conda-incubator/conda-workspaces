@@ -153,7 +153,7 @@ platforms = [
     }
 
 
-@pytest.mark.parametrize("key", ["subdir", "platform"])
+@pytest.mark.parametrize("key", ["platform", "subdir"])
 def test_parse_named_rich_platforms(tmp_path: Path, key: str) -> None:
     content = f"""\
 [workspace]
@@ -208,22 +208,22 @@ platforms = ["linux-64-cuda-12-0", "jetson-nano"]
         ),
         pytest.param(
             '  { cuda = "12.0" },',
-            "must set `subdir` or `name`",
-            id="missing-name-and-subdir",
+            "must set `platform` or `name`",
+            id="missing-name-and-platform",
         ),
         pytest.param(
             '  { name = "linux-64-cuda", cuda = "12.0" },',
-            "must also set `subdir`",
-            id="custom-name-without-subdir",
+            "must also set `platform`",
+            id="custom-name-without-platform",
         ),
         pytest.param(
             '  { name = "osx-arm64", platform = "linux-64" },',
-            "must use the same `subdir` value",
+            "must use the same `platform` value",
             id="subdir-name-mismatch",
         ),
         pytest.param(
             '  { subdir = "linux-64", platform = "linux-64" },',
-            "cannot set both `subdir` and `platform`",
+            "cannot set both `platform` and `subdir`",
             id="subdir-and-platform",
         ),
     ],

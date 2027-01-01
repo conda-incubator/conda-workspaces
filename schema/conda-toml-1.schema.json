@@ -151,13 +151,12 @@
         "name": {
           "$ref": "#/$defs/platformName"
         },
-        "subdir": {
+        "platform": {
           "$ref": "#/$defs/platform"
         },
-        "platform": {
+        "subdir": {
           "$ref": "#/$defs/platform",
-          "deprecated": true,
-          "description": "Deprecated alias for `subdir`. Cannot be combined with `subdir`."
+          "description": "Another name for `platform`. Cannot be combined with it."
         },
         "archspec": {
           "type": "string"
@@ -197,14 +196,14 @@
           "required": ["name"]
         },
         {
-          "required": ["subdir"]
+          "required": ["platform"]
         },
         {
-          "required": ["platform"]
+          "required": ["subdir"]
         }
       ],
       "not": {
-        "required": ["subdir", "platform"]
+        "required": ["platform", "subdir"]
       },
       "additionalProperties": false
     },

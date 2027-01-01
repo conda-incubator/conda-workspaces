@@ -493,9 +493,9 @@ class ManifestParser(ABC):
 
         Bare strings remain plain conda subdirs.  Inline tables can
         add virtual package requirements and optional Pixi rich-platform
-        names, e.g. ``{ name = "linux-64-cuda", subdir = "linux-64",
-        cuda = "12" }``.  ``platform`` is Pixi's deprecated alias for
-        ``subdir``.  The returned platform list contains the
+        names, e.g. ``{ name = "linux-64-cuda", platform = "linux-64",
+        cuda = "12" }``.  ``subdir`` is Pixi's newer name for ``platform``.
+        The returned platform list contains the
         declared names used by features and lockfiles; ``platform_subdirs``
         records the concrete conda subdir each name solves against.
         """
@@ -531,14 +531,14 @@ class ManifestParser(ABC):
             if "subdir" in item and "platform" in item:
                 raise WorkspaceParseError(
                     path,
-                    "Rich platform entries cannot set both `subdir` and `platform`.",
+                    "Rich platform entries cannot set both `platform` and `subdir`.",
                 )
             raw_subdir = item.get("subdir", item.get("platform"))
             raw_name = item.get("name")
             if raw_subdir is None and raw_name is None:
                 raise WorkspaceParseError(
                     path,
-                    "Rich platform entries must set `subdir` or `name`.",
+                    "Rich platform entries must set `platform` or `name`.",
                 )
             requirements = {
                 key: value
@@ -554,7 +554,7 @@ class ManifestParser(ABC):
                     raise WorkspaceParseError(
                         path,
                         "Rich platform entries with custom `name` values "
-                        "must also set `subdir`.",
+                        "must also set `platform`.",
                     )
                 name = subdir
             else:
@@ -572,7 +572,7 @@ class ManifestParser(ABC):
                 raise WorkspaceParseError(
                     path,
                     "Rich platform entries named after a conda subdir must "
-                    "use the same `subdir` value.",
+                    "use the same `platform` value.",
                 )
 
             add_platform(name, subdir, parsed_requirements)

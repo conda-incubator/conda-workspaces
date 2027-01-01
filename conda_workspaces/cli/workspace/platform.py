@@ -138,7 +138,7 @@ def execute_platform(
             selected["platforms"] = changed
         elif isinstance(declared, AoT):
             for platform in changed:
-                declared.append({"subdir": platform})
+                declared.append({"platform": platform})
         else:
             declared.extend(changed)
     else:

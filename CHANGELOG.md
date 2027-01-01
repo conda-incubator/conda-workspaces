@@ -58,12 +58,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
   to run everywhere. To keep running it everywhere, define it under `[tasks]`. If
   other tasks depend on it and it has nothing to do elsewhere, add something like
   `setup = "echo Nothing to set up"` under `[tasks]`.
-- `conda workspace import` now writes `subdir` instead of `platform` in
-  `[workspace].platforms` tables, because pixi 0.85 deprecated `platform`.
-  `conda workspace platform add` does the same when it adds a
-  `[[workspace.platforms]]` table. conda-workspaces 0.14.1 and earlier, and pixi
-  0.84 and earlier, can't read `subdir`. If you still use them, change it back to
-  `platform`.
 - Task dependencies now run in the order `depends-on` lists them. They used to
   run alphabetically, so `depends-on = ["test", "lint"]` ran `lint` first. To
   keep that order, write `depends-on = ["lint", "test"]`. If `test` needs `lint`
@@ -73,7 +67,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 
 - Accept `subdir` in `[workspace].platforms` tables, the key that pixi's
   documentation uses. Manifests with it failed to load. `platform` still works,
-  but an entry that sets both is an error, as in pixi.
+  and is what conda-workspaces writes, so that earlier releases can read the
+  file. An entry that sets both is an error, as in pixi.
 - Apply `[system-requirements]` only to platforms that can have them, as in pixi.
   With `libc = "2.28"`, `conda workspace lock` failed for macOS and Windows with
   "packages not found". The same happened with `macos` and `windows` entries on

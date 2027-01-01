@@ -1225,9 +1225,9 @@ class WorkspaceConfig:
                 if platform == subdir:
                     result.append(platform)
                 else:
-                    result.append({"name": platform, "subdir": subdir})
+                    result.append({"name": platform, "platform": subdir})
                 continue
-            entry = {"subdir": subdir}
+            entry = {"platform": subdir}
             if platform != self.synthesize_platform_name(subdir, requirements):
                 entry["name"] = platform
             entry.update(
