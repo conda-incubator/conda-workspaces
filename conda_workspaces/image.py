@@ -211,41 +211,41 @@ class WorkspaceImage:
                     "Image lockfiles require HTTP or HTTPS package sources. "
                     "Local package channels are not available inside the builder."
                 )
+
+            cuda = resolved.system_requirement_version("cuda")
+            requirements = [
+                *(MatchSpec(spec) for record in records for spec in record.depends),
+                *resolved.conda_dependencies.values(),
+                *resolved.system_requirement_specs(),
+            ]
+            # Conda accepts more than numbers, even text that adds Dockerfile lines.
+            if not re.fullmatch(r"[0-9]+(\.[0-9]+)*", cuda or "") and (
+                cuda or any(spec.name == "__cuda" for spec in requirements)
+            ):
+                raise CondaWorkspacesError(
+                    f"Environment '{environment}' needs CUDA, but the manifest does "
+                    "not declare an exact CUDA version to build the image for.",
+                    hints=[
+                        (
+                            'Set a version such as cuda = "12.4" in '
+                            "[system-requirements] or on the platform's entry."
+                        )
+                    ],
+                )
+            if cuda:
+                declared = PackageRecord.virtual_package("__cuda", cuda)
+                optional = [
+                    MatchSpec(spec) for record in records for spec in record.constrains
+                ]
+                for spec in (*requirements, *optional):
+                    if spec.name == "__cuda" and not spec.match(declared):
+                        raise LockfileStaleError(
+                            manifest,
+                            lock,
+                            reason=f"{spec} does not match declared CUDA {cuda}",
+                        )
         except (ValueError, OSError) as exc:
             raise CondaWorkspacesError(f"Cannot build from conda.lock: {exc}") from exc
-
-        cuda = resolved.system_requirement_version("cuda")
-        requirements = [
-            *(MatchSpec(spec) for record in records for spec in record.depends),
-            *resolved.conda_dependencies.values(),
-            *resolved.system_requirement_specs(),
-        ]
-        # Conda accepts more than numbers here, even text that adds Dockerfile lines.
-        if not re.fullmatch(r"[0-9]+(\.[0-9]+)*", cuda or "") and (
-            cuda or any(spec.name == "__cuda" for spec in requirements)
-        ):
-            raise CondaWorkspacesError(
-                f"Environment '{environment}' needs CUDA, but the manifest does not "
-                "declare an exact CUDA version to build the image for.",
-                hints=[
-                    (
-                        'Set a version such as cuda = "12.4" in '
-                        "[system-requirements] or on the platform's entry."
-                    )
-                ],
-            )
-        if cuda:
-            declared = PackageRecord.virtual_package("__cuda", cuda)
-            optional = [
-                MatchSpec(spec) for record in records for spec in record.constrains
-            ]
-            for spec in (*requirements, *optional):
-                if spec.name == "__cuda" and not spec.match(declared):
-                    raise LockfileStaleError(
-                        manifest,
-                        lock,
-                        reason=f"{spec} does not match declared CUDA version {cuda}",
-                    )
 
         files = collect_archive_files(
             root,

@@ -185,6 +185,9 @@ NVIDIA's runtime hook, it won't start the container with a driver that is too ol
 Docker with CDI and Apptainer's `--nv` start it anyway, and your program may fail
 when it uses the GPU.
 
+This value replaces the one from a base image such as `nvidia/cuda`, which may
+also allow certain older drivers. Use `--env-var` to set a different value.
+
 ## Extend the image
 
 Use the generated image in `FROM` to add files and build steps:

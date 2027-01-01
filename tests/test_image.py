@@ -332,7 +332,7 @@ def test_image_requires_a_complete_current_lock(
         lock.write_text(json.dumps(data), encoding="utf-8")
     before = lock.read_bytes() if lock.exists() else None
 
-    with pytest.raises(error):
+    with pytest.raises(error) as caught:
         WorkspaceImage.prepare(
             config,
             ctx,
@@ -342,6 +342,7 @@ def test_image_requires_a_complete_current_lock(
             output=tmp_path / "result.oci.tar",
         )
 
+    assert "--frozen" not in str(caught.value)
     assert (lock.read_bytes() if lock.exists() else None) == before
 
 
@@ -559,12 +560,14 @@ def test_image_builds_for_declared_cuda(
         ({"constrains": ["__cuda >=12"]}, "", None),
         ({"depends": ["__glibc >=2.17"]}, "", None),
         ({"depends": ["__cuda >=12.4"]}, 'cuda = "12.4"', None),
-        ({"depends": ["__cuda >=13"]}, 'cuda = "12.4"', "declared CUDA version 12.4"),
+        ({"depends": ["__cuda >=13"]}, 'cuda = "12.4"', "declared CUDA 12.4"),
+        ({"constrains": ["__cuda >=13"]}, 'cuda = "12.4"', "declared CUDA 12.4"),
         (
-            {"constrains": ["__cuda >=13"]},
+            {"depends": ["__cuda >=>=12"]},
             'cuda = "12.4"',
-            "declared CUDA version 12.4",
+            "Cannot build from conda.lock",
         ),
+        ({"depends": ["__glibc >=>=2"]}, "", "Cannot build from conda.lock"),
         ({}, 'cuda = "12.*"', "exact CUDA"),
         ({}, '[dependencies]\n__cuda = ">=12"', "exact CUDA"),
         ({}, 'cuda = "12.4 @\\nRUN id"', "exact CUDA"),
@@ -577,6 +580,8 @@ def test_image_builds_for_declared_cuda(
         "declared",
         "declared-too-old",
         "declared-too-old-optional",
+        "broken-cuda",
+        "broken-glibc",
         "range",
         "direct-dependency",
         "extra-line",

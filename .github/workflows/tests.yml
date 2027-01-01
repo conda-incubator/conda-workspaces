@@ -111,16 +111,12 @@ jobs:
           kept=$(docker run --rm second stat -c %Y $history)
           test "$installed" = "$kept"
       - name: Build an image for CUDA without a GPU
+        working-directory: tests/fixtures/gpu
         run: |
-          workspace() {
-            pixi run -e dev python -m conda workspace \
-              --file tests/fixtures/gpu/conda.toml "$@"
-          }
-          workspace lock
-          workspace image -e default --platform linux-64 --builder ci -t gpu --load -- env
-          docker run --rm gpu | tee output.txt
-          grep -Fx 'NVIDIA_REQUIRE_CUDA=cuda>=12.4' output.txt
-          ! grep CONDA_OVERRIDE output.txt
+          pixi run -e dev python -m conda workspace lock
+          pixi run -e dev python -m conda workspace image -e default \
+            --platform linux-64 --builder ci -t gpu --load -- env
+          test "$(docker run --rm gpu | grep CUDA)" = "NVIDIA_REQUIRE_CUDA=cuda>=12.4"
       - name: Run the example in Apptainer
         working-directory: examples/container
         run: |

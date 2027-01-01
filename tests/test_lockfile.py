@@ -5275,20 +5275,15 @@ def test_declared_cuda_is_used_without_cuda_on_the_machine(
     assert [record.version for record in records if record.name == "__cuda"] == expected
 
 
-def test_lockfile_install_checks_declared_cuda_on_this_machine(
+@pytest.fixture
+def empty_linux_lock(
     workspace_ctx_factory: Callable[..., WorkspaceContext],
     monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A lockfile that is current for the declared CUDA still needs real CUDA."""
-    monkeypatch.delenv("CONDA_OVERRIDE_CUDA", raising=False)
-    monkeypatch.setattr(
-        "conda.plugins.virtual_packages.cuda.cached_cuda_version", lambda: NULL
-    )
-    ctx = workspace_ctx_factory()
-    ctx.config.platform_system_requirements = {"linux-64": {"cuda": "12"}}
+) -> tuple[WorkspaceContext, dict[str, Any]]:
+    """A linux-64 lockfile without packages, usable from any machine."""
     monkeypatch.setattr(conda_context, "_native_subdir", lambda: "linux-64")
     monkeypatch.setattr("conda.misc.get_package_records_from_explicit", lambda urls: [])
-    data = {
+    return workspace_ctx_factory(), {
         "version": 1,
         "environments": {
             "default": {
@@ -5298,6 +5293,19 @@ def test_lockfile_install_checks_declared_cuda_on_this_machine(
         },
         "packages": [],
     }
+
+
+def test_lockfile_install_checks_declared_cuda_on_this_machine(
+    empty_linux_lock: tuple[WorkspaceContext, dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A lockfile that is current for the declared CUDA still needs real CUDA."""
+    monkeypatch.delenv("CONDA_OVERRIDE_CUDA", raising=False)
+    monkeypatch.setattr(
+        "conda.plugins.virtual_packages.cuda.cached_cuda_version", lambda: NULL
+    )
+    ctx, data = empty_linux_lock
+    ctx.config.platform_system_requirements = {"linux-64": {"cuda": "12"}}
 
     status = check_lockfile_satisfiability(ctx.config, data, "linux-64")
     assert status.status == LockfileStatus.UP_TO_DATE, status.reason
@@ -5317,27 +5325,15 @@ def test_lockfile_install_checks_declared_cuda_on_this_machine(
     ids=["same-version", "newer-version", "other-requirement"],
 )
 def test_lockfile_install_with_cuda_override_keeps_other_checks(
-    workspace_ctx_factory: Callable[..., WorkspaceContext],
+    empty_linux_lock: tuple[WorkspaceContext, dict[str, Any]],
     monkeypatch: pytest.MonkeyPatch,
     declared: dict[str, str],
     unsatisfied: str | None,
 ) -> None:
     """Image builds set this override on machines without a GPU."""
     monkeypatch.setenv("CONDA_OVERRIDE_CUDA", "12.4")
-    ctx = workspace_ctx_factory()
+    ctx, data = empty_linux_lock
     ctx.config.platform_system_requirements = {"linux-64": declared}
-    monkeypatch.setattr(conda_context, "_native_subdir", lambda: "linux-64")
-    monkeypatch.setattr("conda.misc.get_package_records_from_explicit", lambda urls: [])
-    data = {
-        "version": 1,
-        "environments": {
-            "default": {
-                "channels": [{"url": "https://conda.anaconda.org/conda-forge"}],
-                "packages": {"linux-64": []},
-            }
-        },
-        "packages": [],
-    }
 
     with (
         nullcontext()
