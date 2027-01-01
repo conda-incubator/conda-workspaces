@@ -145,7 +145,7 @@ def execute_lock(args: argparse.Namespace, *, console: Console | None = None) ->
             "[bold yellow]Skipping[/bold yellow] "
             f"[bold]{status.escape_for_console(env)}[/bold] on "
             f"[bold]{status.escape_for_console(platform)}[/bold][dim]:[/dim] "
-            f"{status.escape_for_console(exc.reason)}"
+            f"{status.escape_for_console(exc.reason, preserve_newlines=True)}"
         )
 
     updating_label = output_path.name if output_path is not None else "conda.lock"

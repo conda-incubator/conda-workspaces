@@ -532,7 +532,7 @@ def test_lock_progress_does_not_emit_terminal_controls(
     capture_generate_lockfile[0]["on_skip"](
         payload,
         payload,
-        SimpleNamespace(reason=payload),
+        SimpleNamespace(reason=f"{payload}\nnext line"),
     )
 
     assert result == 0
@@ -540,3 +540,4 @@ def test_lock_progress_does_not_emit_terminal_controls(
     assert "\x1b[2J" not in output
     assert "\x1b]8;;https://example.invalid" not in output
     assert r"\x1b[2J" in output
+    assert "\nnext line" in output

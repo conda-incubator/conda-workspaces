@@ -67,6 +67,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 
 - Accept PyPI extras in any spelling, such as `TOML` or `Foo_Bar`, instead of
   failing with "Invalid extras names".
+- Skip platforms with missing packages in `conda workspace lock --skip-unsolvable`.
+  It stopped with "packages not found" instead. The reason for each skipped
+  platform is now readable, with line breaks. Without the option, the error now
+  names the environment and platform. With `--json`, its `exception_name` is now
+  `SolveError`, as for other failed solves.
 - Install PyPI dependencies that accept any version, such as `six = "*"`. They
   were left out of the environment and `conda.lock` without an error.
 - Keep all version limits when an imported or exported `pip` list names a package

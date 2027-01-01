@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 import os
 from copy import deepcopy
 from pathlib import Path
@@ -3573,6 +3574,51 @@ def test_generate_lockfile_skip_unsolvable_partial(
     assert "python-default-linux-64.conda" in content
     assert "python-test-linux-64.conda" in content
     assert "python-default-osx-arm64.conda" not in content
+
+
+def test_generate_lockfile_skips_platform_with_missing_package(
+    tmp_path: Path,
+    workspace_ctx_factory: Callable[..., WorkspaceContext],
+) -> None:
+    """A package that one platform doesn't have counts as unsolvable there."""
+    package = {
+        "name": "example",
+        "version": "1.0",
+        "build": "0",
+        "build_number": 0,
+        "depends": [],
+        "subdir": "osx-arm64",
+        "sha256": "a" * 64,
+    }
+    for subdir, packages in (
+        ("linux-64", {}),
+        ("osx-arm64", {"example-1.0-0.conda": package}),
+        ("noarch", {}),
+    ):
+        (tmp_path / "channel" / subdir).mkdir(parents=True)
+        (tmp_path / "channel" / subdir / "repodata.json").write_text(
+            json.dumps({"info": {"subdir": subdir}, "packages.conda": packages})
+        )
+    ctx = workspace_ctx_factory()
+    resolved = ResolvedEnvironment(
+        name="default",
+        platforms=["linux-64", "osx-arm64"],
+        channels=[Channel((tmp_path / "channel").as_uri())],
+        conda_dependencies={"example": MatchSpec("example")},
+    )
+    skipped: list[str] = []
+
+    with pytest.raises(SolveError, match="(?s)platform 'linux-64'.*example"):
+        generate_lockfile(ctx, {"default": resolved})
+    path = generate_lockfile(
+        ctx,
+        {"default": resolved},
+        skip_unsolvable=True,
+        on_skip=lambda env, platform, exc: skipped.append(platform),
+    )
+
+    assert skipped == ["linux-64"]
+    assert "osx-arm64/example-1.0-0.conda" in path.read_text(encoding="utf-8")
 
 
 def test_generate_lockfile_skip_unsolvable_all_fail(
