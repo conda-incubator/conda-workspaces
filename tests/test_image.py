@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
+from conda.base.context import context as conda_context
 
 from conda_workspaces.context import WorkspaceContext
 from conda_workspaces.exceptions import (
@@ -568,8 +569,18 @@ def test_image_builds_for_declared_cuda(
             "Cannot build from conda.lock",
         ),
         ({"depends": ["__glibc >=>=2"]}, "", "Cannot build from conda.lock"),
+        ({"constrains": ["__glibc >=>=2"]}, "", "Cannot build from conda.lock"),
         ({}, 'cuda = "12.*"', "exact CUDA"),
+        ({}, 'cuda = ">=12.4"', "^Invalid version '>=12.4'"),
         ({}, '[dependencies]\n__cuda = ">=12"', "exact CUDA"),
+        (
+            {},
+            (
+                'cuda = "12.4"\n[dependencies]\n'
+                '__cuda = { version = ">=12", subdir = "linux-64" }'
+            ),
+            None,
+        ),
         ({}, 'cuda = "12.4 @\\nRUN id"', "exact CUDA"),
         ({}, 'cuda = "::__x @\\nRUN id"', "exact CUDA"),
     ],
@@ -582,8 +593,11 @@ def test_image_builds_for_declared_cuda(
         "declared-too-old-optional",
         "broken-cuda",
         "broken-glibc",
+        "broken-glibc-optional",
         "range",
+        "operator",
         "direct-dependency",
+        "direct-dependency-platform",
         "extra-line",
         "other-name",
     ],
@@ -597,7 +611,8 @@ def test_image_checks_packages_against_declared_cuda(
     error: str | None,
     host_cuda: str | None,
 ) -> None:
-    """The CUDA version of the machine that builds the image doesn't count."""
+    """The system that builds the image doesn't count."""
+    monkeypatch.setattr(conda_context, "_subdir", "osx-arm64")
     monkeypatch.delenv("CONDA_OVERRIDE_CUDA", raising=False)
     if host_cuda:
         monkeypatch.setenv("CONDA_OVERRIDE_CUDA", host_cuda)
@@ -634,6 +649,64 @@ def test_image_checks_packages_against_declared_cuda(
             command=("python", "app.py"),
             output=tmp_path / "result.oci.tar",
         )
+
+
+@pytest.mark.parametrize(
+    ("environment", "platform", "cuda"),
+    [
+        ("next", "linux-64", "13.0"),
+        ("next", "new-gpu", "13.2"),
+        ("default", "linux-64", None),
+    ],
+    ids=["environment", "platform", "outdated"],
+)
+def test_image_only_checks_selected_environment_and_platform(
+    image_workspace: Callable[..., tuple[WorkspaceConfig, WorkspaceContext]],
+    tmp_path: Path,
+    environment: str,
+    platform: str,
+    cuda: str | None,
+) -> None:
+    """The lock of the default environment lacks a package from the manifest."""
+    config, _ = image_workspace(
+        manifest_extra=(
+            '[system-requirements]\ncuda = "12.4"\n[dependencies]\npython = "*"\n'
+            '[feature.next.system-requirements]\ncuda = "13.0"\n[environments]\n'
+            'next = { features = ["next"], no-default-feature = true }\n'
+        )
+    )
+    manifest = Path(config.manifest_path)
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8").replace(
+            'platforms = ["linux-64"]',
+            'platforms = ["linux-64", '
+            '{ name = "new-gpu", platform = "linux-64", cuda = "13.2" }]',
+        ),
+        encoding="utf-8",
+    )
+    lock = manifest.with_name("conda.lock")
+    data = json.loads(lock.read_text(encoding="utf-8"))
+    data["environments"] = dict.fromkeys(
+        ("default", "next"),
+        {"channels": [], "packages": {"linux-64": [], "new-gpu": []}},
+    )
+    lock.write_text(json.dumps(data), encoding="utf-8")
+    _, config = detect_and_parse(manifest)
+
+    with (
+        pytest.raises(LockfileStaleError, match="python")
+        if cuda is None
+        else nullcontext()
+    ):
+        image = WorkspaceImage.prepare(
+            config,
+            WorkspaceContext(config),
+            environment=environment,
+            platform=platform,
+            command=("python", "app.py"),
+            output=tmp_path / "result.oci.tar",
+        )
+        assert image.cuda == cuda
 
 
 def test_image_install_does_not_depend_on_other_project_files(
@@ -822,8 +895,8 @@ def test_image_uses_custom_environment_path_without_archiving_host_environment(
 )
 @pytest.mark.parametrize(
     "name",
-    ["runtime${PATH}", "runtime's envs", "runtime\nRUN id\n#"],
-    ids=["dollar", "apostrophe", "line-break"],
+    ["runtime${PATH}", "runtime's envs", "runtime\nRUN id\n#", "runtime:envs"],
+    ids=["dollar", "apostrophe", "line-break", "colon"],
 )
 def test_image_rejects_unsupported_characters_in_environment_prefix(
     image_workspace: Callable[..., tuple[WorkspaceConfig, WorkspaceContext]],

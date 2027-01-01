@@ -172,6 +172,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
   The build failed because Docker reads them as a pattern.
 - Reject line breaks in `envs-dir` when building workspace images. They could add
   instructions to the generated Dockerfile.
+- Check the system requirements recorded in `conda.lock` in
+  `conda workspace install --frozen`, such as the glibc version. It only checked
+  the ones in the packages, which can differ. (#187)
+- Name the manifest setting when a system requirement has an invalid version, such
+  as `cuda = ">=12.4"`. The error showed `>=>=12.4`. (#187)
 
 ## 0.14.1 — 2026-12-19
 

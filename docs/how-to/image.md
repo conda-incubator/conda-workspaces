@@ -97,8 +97,9 @@ RUN --network=none /opt/conda/bin/python -m conda workspace install \
 ```
 
 `conda workspace image` has already checked the selected environment in the
-lockfile against the manifest, so both phases use `--frozen`. The first phase
-fetches the packages without creating an environment. The second installs them with
+lockfile against the manifest, so both phases use `--frozen`. They still check
+system requirements such as glibc. The first phase fetches the packages without
+creating an environment. The second installs them with
 networking disabled. The generated commands use the selected manifest, environment,
 and platform.
 `conda_workspaces.image_entrypoint` then renders the runtime activation wrapper.
@@ -146,13 +147,15 @@ passwords or tokens. Pass those when you start the container.
 ## Build for NVIDIA GPUs
 
 You can build an image for CUDA on a machine without a GPU. Declare the CUDA
-version in the manifest, then lock and build as usual:
+version in the manifest, add the CUDA packages you need to its dependencies, then
+lock and build as usual:
 
 ```toml
 [system-requirements]
 cuda = "12.4"
 ```
 
+The version only says what the host supports. It doesn't install any CUDA libraries.
 A `cuda` version on an entry in [`platforms`](../reference/conda-toml-spec.md)
 works too, and takes precedence.
 

@@ -15,6 +15,7 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
+from conda.base.context import context as conda_context
 from conda.models.match_spec import MatchSpec
 from conda.models.records import PackageRecord
 
@@ -172,10 +173,11 @@ class WorkspaceImage:
             PurePosixPath(workspace)
             / ctx.env_prefix(environment).relative_to(root).as_posix()
         )
-        if any(char in prefix for char in "$'\r\n"):
+        if any(char in prefix for char in "$':\r\n"):
             raise CondaWorkspacesError(
-                "Image environment paths cannot contain dollar signs, apostrophes or "
-                "line breaks. Conda activation and Dockerfile parsing interpret them."
+                "Image environment paths cannot contain dollar signs, apostrophes, "
+                "colons or line breaks. They have a special meaning in PATH, conda "
+                "activation or Dockerfiles."
             )
         manifest = Path(config.manifest_path)
         lock = lockfile_path(ctx)
@@ -218,6 +220,9 @@ class WorkspaceImage:
                 *resolved.conda_dependencies.values(),
                 *resolved.system_requirement_specs(),
             ]
+            optional = [
+                MatchSpec(spec) for record in records for spec in record.constrains
+            ]
             # Conda accepts more than numbers, even text that adds Dockerfile lines.
             if not re.fullmatch(r"[0-9]+(\.[0-9]+)*", cuda or "") and (
                 cuda or any(spec.name == "__cuda" for spec in requirements)
@@ -227,16 +232,16 @@ class WorkspaceImage:
                     "not declare an exact CUDA version to build the image for.",
                     hints=[
                         (
-                            'Set a version such as cuda = "12.4" in '
-                            "[system-requirements] or on the platform's entry."
+                            'Set a version such as cuda = "12.4" on the platform\'s '
+                            "entry or in [system-requirements]. If the environment "
+                            "doesn't use the default feature, set it in "
+                            "[feature.<name>.system-requirements]."
                         )
                     ],
                 )
             if cuda:
-                declared = PackageRecord.virtual_package("__cuda", cuda)
-                optional = [
-                    MatchSpec(spec) for record in records for spec in record.constrains
-                ]
+                with conda_context._override("_subdir", subdir):
+                    declared = PackageRecord.virtual_package("__cuda", cuda)
                 for spec in (*requirements, *optional):
                     if spec.name == "__cuda" and not spec.match(declared):
                         raise LockfileStaleError(

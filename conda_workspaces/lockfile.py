@@ -3027,14 +3027,20 @@ class LockfileInstallPlan:
     expected_prefix_identity: tuple[int, int] | None
     validate_workspace: Callable[[], None] | None
 
-    def validate_virtual_packages(self, platform: str) -> None:
-        """Check required and optional virtual constraints against this machine."""
+    def validate_virtual_packages(
+        self, platform: str, locked: list[PackageRecord]
+    ) -> None:
+        """Check required and optional virtual constraints against this machine.
+
+        The *locked* records can have constraints that the packages lack, since
+        channels patch their repodata.
+        """
         from conda.base.context import context as conda_context
         from conda.models.match_spec import MatchSpec
 
         requirements = [
             (MatchSpec(spec), required)
-            for record in self.records
+            for record in (*self.records, *locked)
             for specs, required in ((record.depends, True), (record.constrains, False))
             for spec in specs
             if spec.startswith("__")
@@ -3200,6 +3206,11 @@ class LockfileInstallPlan:
                 env_name,
                 package_platform=package_platform,
             )
+            locked = lockfile_loader.package_records_for(
+                env_name,
+                lock_platform,
+                package_platform=package_platform,
+            )
         except (ValueError, OSError) as exc:
             raise LockfileNotFoundError(env_name, path) from exc
 
@@ -3338,7 +3349,7 @@ class LockfileInstallPlan:
             ),
             validate_workspace=validate_workspace,
         )
-        plan.validate_virtual_packages(package_platform)
+        plan.validate_virtual_packages(package_platform, locked)
         return plan
 
     @contextmanager

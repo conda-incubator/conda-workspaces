@@ -81,6 +81,10 @@ jobs:
   image:
     name: Workspace image
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        # Unlike the default shell, this also fails if a command before a pipe fails.
+        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: prefix-dev/setup-pixi@d1af373bdf6d2a003fc7eb787cdc422fc85ab0aa # v0.11.4
@@ -116,7 +120,8 @@ jobs:
           pixi run -e dev python -m conda workspace lock
           pixi run -e dev python -m conda workspace image -e default \
             --platform linux-64 --builder ci -t gpu --load -- env
-          test "$(docker run --rm gpu | grep CUDA)" = "NVIDIA_REQUIRE_CUDA=cuda>=12.4"
+          cuda=$(docker run --rm gpu | grep CUDA)
+          test "$cuda" = "NVIDIA_REQUIRE_CUDA=cuda>=12.4"
       - name: Run the example in Apptainer
         working-directory: examples/container
         run: |

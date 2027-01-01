@@ -3857,6 +3857,11 @@ def test_lockfile_install_keeps_locked_target_when_manifest_changes(
         ("system-alias", "2.17", True),
         ("system-alias", "2.31", False),
         ("requested", None, True),
+        ("locked-depends", None, True),
+        ("locked-depends", "2.17", True),
+        ("locked-depends", "2.31", False),
+        ("locked-constrains", None, False),
+        ("locked-constrains", "2.17", True),
     ],
     ids=[
         "required-absent",
@@ -3868,6 +3873,11 @@ def test_lockfile_install_keeps_locked_target_when_manifest_changes(
         "system-alias-old",
         "system-alias-compatible",
         "requested-absent",
+        "locked-required-absent",
+        "locked-required-old",
+        "locked-required-compatible",
+        "locked-optional-absent",
+        "locked-optional-old",
     ],
 )
 def test_lockfile_install_checks_actual_virtual_packages_before_prefix_creation(
@@ -3881,8 +3891,14 @@ def test_lockfile_install_checks_actual_virtual_packages_before_prefix_creation(
     ctx = workspace_ctx_factory()
     monkeypatch.setattr(conda_context, "_subdir", "osx-arm64")
     monkeypatch.setattr(conda_context, "_native_subdir", lambda: "linux-64")
+    channel = "https://conda.anaconda.org/conda-forge"
+    url = f"{channel}/linux-64/python-3.12-0.conda"
+    locked = {"conda": url, "sha256": "a" * 64}
     if source in {"depends", "constrains"}:
         setattr(install_record, source, ["__glibc >=2.28"])
+    elif source.startswith("locked-"):
+        # Repodata patches can add requirements that the package itself lacks.
+        locked[source.removeprefix("locked-")] = ["__glibc >=2.28"]
     elif source == "system-alias":
         ctx.config.features["default"].system_requirements = {"libc": "2.28"}
     else:
@@ -3912,8 +3928,13 @@ def test_lockfile_install_checks_actual_virtual_packages_before_prefix_creation(
     )
     data = {
         "version": 1,
-        "environments": {"default": {"channels": [], "packages": {"linux-64": []}}},
-        "packages": [],
+        "environments": {
+            "default": {
+                "channels": [{"url": channel}],
+                "packages": {"linux-64": [{"conda": url}]},
+            }
+        },
+        "packages": [locked],
     }
     if rejected:
         with pytest.raises(CondaWorkspacesError, match="__glibc"):
@@ -3961,8 +3982,8 @@ def test_install_from_lockfile(
 ) -> None:
     """install_from_lockfile validates URLs before its dry-run write boundary."""
     ctx = workspace_ctx_factory()
-    python_url = "https://example.com/channel/linux-64/python.conda"
-    numpy_url = "https://example.com/channel/noarch/numpy.conda"
+    python_url = "https://example.com/channel/linux-64/python-3.12-0.conda"
+    numpy_url = "https://example.com/channel/noarch/numpy-2.0-0.conda"
     python_sha256 = "a" * 64
     numpy_md5 = "b" * 32
 
@@ -5038,7 +5059,7 @@ def test_install_from_lockfile_explicit_prefix_override(
 ) -> None:
     """install_from_lockfile can install elsewhere while embedding a final prefix."""
     ctx = workspace_ctx_factory()
-    package_url = "https://example.com/channel/linux-64/python.conda"
+    package_url = "https://example.com/channel/linux-64/python-3.12-0.conda"
     package_sha256 = "a" * 64
 
     lockfile = tmp_path / LOCKFILE_NAME
