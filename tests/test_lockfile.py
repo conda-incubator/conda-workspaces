@@ -5119,6 +5119,10 @@ def test_virtual_package_overrides_respect_existing_env(
             {"osx": "12.0"},
             {"CONDA_OVERRIDE_LINUX": "4.18", "CONDA_OVERRIDE_GLIBC": "2.17"},
         ),
+        (
+            {"glibc": "2.28.*"},
+            {"CONDA_OVERRIDE_LINUX": "4.18", "CONDA_OVERRIDE_GLIBC": "2.17"},
+        ),
     ],
     ids=[
         "default-baseline",
@@ -5127,6 +5131,7 @@ def test_virtual_package_overrides_respect_existing_env(
         "dunder-name-wins",
         "linux-kernel-requirement",
         "unrelated-requirement-ignored",
+        "range-ignored",
     ],
 )
 def test_virtual_package_overrides_lift_system_requirements(
@@ -5152,8 +5157,18 @@ def test_virtual_package_overrides_lift_system_requirements(
         ({"cuda": "12"}, NULL, "12.4", ["12.4"]),
         ({"cuda": "12"}, NULL, "", []),
         ({}, NULL, None, []),
+        ({"cuda": "*"}, NULL, None, []),
+        ({"cuda": "12,<13"}, NULL, None, []),
     ],
-    ids=["declared", "detected-wins", "override-wins", "override-off", "undeclared"],
+    ids=[
+        "declared",
+        "detected-wins",
+        "override-wins",
+        "override-off",
+        "undeclared",
+        "any-version",
+        "range",
+    ],
 )
 def test_declared_cuda_is_used_without_cuda_on_the_machine(
     monkeypatch: pytest.MonkeyPatch,

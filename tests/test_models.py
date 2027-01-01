@@ -887,8 +887,8 @@ def test_config_merged_system_requirements_with_platform(
         ("osx", ["mac"]),
         ("windows", ["windows"]),
         ("win", ["windows"]),
-        ("cuda", ["linux", "windows"]),
-        ("archspec", ["linux", "mac", "windows"]),
+        ("cuda", ["linux", "windows", "freebsd"]),
+        ("archspec", ["linux", "mac", "windows", "freebsd"]),
     ],
     ids=lambda value: value if isinstance(value, str) else "-".join(value),
 )
@@ -899,8 +899,13 @@ def test_config_scopes_system_requirements_to_operating_system(
     """A requirement only reaches platforms that can have the virtual package."""
     requirements = {f"{prefix}{name}": "1"}
     config = WorkspaceConfig(
-        platforms=["linux", "mac", "windows"],
-        platform_subdirs={"linux": "linux-64", "mac": "osx-arm64", "windows": "win-64"},
+        platforms=["linux", "mac", "windows", "freebsd"],
+        platform_subdirs={
+            "linux": "linux-64",
+            "mac": "osx-arm64",
+            "windows": "win-64",
+            "freebsd": "freebsd-64",
+        },
         features={"default": Feature(name="default", system_requirements=requirements)},
     )
     env = config.environments["default"]

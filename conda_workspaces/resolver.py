@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar
 
 from conda.exceptions import CondaValueError
+from conda.models.version import VersionSpec
 
 from .exceptions import (
     CondaWorkspacesError,
@@ -150,7 +151,10 @@ class ResolvedEnvironment:
         )
 
     def system_requirement_version(self, name: str) -> str | None:
-        """Look up a system requirement by conda or Pixi-facing virtual name."""
+        """Look up a system requirement by conda or Pixi-facing virtual name.
+
+        Ranges such as ``12.*`` are ignored, since no machine has such a version.
+        """
         name = name.removeprefix("__")
         name = self._SYSTEM_REQUIREMENT_NAMES.get(name, name)
         candidates = (
@@ -165,7 +169,7 @@ class ResolvedEnvironment:
             version = self.system_requirements.get(
                 candidate
             ) or self.system_requirements.get(f"__{candidate}")
-            if version:
+            if version and VersionSpec(version).is_exact():
                 return version
         return None
 

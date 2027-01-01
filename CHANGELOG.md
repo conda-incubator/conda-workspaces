@@ -69,13 +69,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
   documentation uses. Manifests with it failed to load. `platform` still works,
   and is what conda-workspaces writes, so that earlier releases can read the
   file. An entry that sets both is an error, as in pixi.
-- Apply `[system-requirements]` only to platforms that can have them, as in pixi.
+- Apply `[system-requirements]` only to platforms that can have them.
   With `libc = "2.28"`, `conda workspace lock` failed for macOS and Windows with
   "packages not found". The same happened with `macos` and `windows` entries on
   other systems, and with `cuda` on macOS.
 - Lock environments that declare `cuda` on machines without CUDA. This failed
   unless `CONDA_OVERRIDE_CUDA` was set. On machines with CUDA, the installed
   version is still used. Installing still needs the declared version or newer.
+- Fail with a normal error if `[system-requirements]` contains a version range,
+  such as `libc = "2.28.*"`. Locking for another system crashed with the rattler
+  solver.
 - `conda workspace info --json` now reports dependencies from standard
   `pyproject.toml` metadata instead of failing. Provenance adds `source`
   (`workspace` or `project`), and `location` is `null` for `project`. (#265)
