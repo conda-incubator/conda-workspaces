@@ -1031,6 +1031,7 @@ channels = ["conda-forge"]
 platforms = [
   "osx-arm64",
   { platform = "linux-64", libc = "2.28" },
+  { name = "linux-custom", subdir = "linux-64" },
 ]
 """,
             id="pixi",
@@ -1046,6 +1047,7 @@ channels = ["conda-forge"]
 platforms = [
   "osx-arm64",
   { platform = "linux-64", libc = "2.28" },
+  { name = "linux-custom", subdir = "linux-64" },
 ]
 """,
             id="pyproject",
@@ -1067,7 +1069,8 @@ def test_import_rich_platform_system_requirements(
 
     platforms = doc["workspace"]["platforms"]
     assert platforms[0] == "osx-arm64"
-    assert dict(platforms[1]) == {"platform": "linux-64", "libc": "2.28"}
+    assert dict(platforms[1]) == {"subdir": "linux-64", "libc": "2.28"}
+    assert dict(platforms[2]) == {"name": "linux-custom", "subdir": "linux-64"}
 
 
 @pytest.mark.parametrize(

@@ -282,7 +282,7 @@ The `[workspace]` table defines workspace metadata. Only legacy
 | `version` | string | Workspace version (optional) |
 | `description` | string | Short description (optional) |
 | `channels` | list of strings | Conda channels, in priority order |
-| `platforms` | list of strings or rich platform tables | Supported platforms (e.g. `linux-64`, `osx-arm64`, `{ platform = "linux-64", cuda = "12.0" }`) |
+| `platforms` | list of strings or rich platform tables | Supported platforms (e.g. `linux-64`, `osx-arm64`, `{ subdir = "linux-64", cuda = "12.0" }`) |
 | `channel-priority` | string | Channel priority mode: `strict`, `flexible`, or `disabled` |
 
 ### Channel authentication

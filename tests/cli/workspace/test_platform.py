@@ -673,6 +673,30 @@ def test_workspace_platform_edits_preserve_rich_entries(
     assert "# GPU target" in updated
 
 
+def test_workspace_platform_add_appends_table(platform_manifest: Path) -> None:
+    original = platform_manifest.read_text(encoding="utf-8")
+    platform_manifest.write_text(
+        original.replace('platforms = ["linux-64", "win-64"]\n', "", 1).replace(
+            "[feature.tools]",
+            '[[workspace.platforms]]\nsubdir = "linux-64"\n\n[feature.tools]',
+        ),
+        encoding="utf-8",
+    )
+    args = make_args(
+        _DEFAULTS,
+        manifest_file=platform_manifest,
+        feature=None,
+        platforms=["osx-arm64"],
+    )
+
+    assert execute_platform(args) == 0
+    document = tomlkit.parse(platform_manifest.read_text(encoding="utf-8"))
+    assert document.unwrap()["workspace"]["platforms"] == [
+        {"subdir": "linux-64"},
+        {"subdir": "osx-arm64"},
+    ]
+
+
 @pytest.mark.parametrize(
     ("entry", "platform", "rejected"),
     [

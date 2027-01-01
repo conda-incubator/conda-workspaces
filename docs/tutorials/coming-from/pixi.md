@@ -187,7 +187,7 @@ while conda solves against the backing subdir:
 [workspace]
 platforms = [
   "linux-64",
-  { name = "linux-64-cuda", platform = "linux-64", cuda = "12.0" },
+  { name = "linux-64-cuda", subdir = "linux-64", cuda = "12.0" },
 ]
 
 [feature.gpu]

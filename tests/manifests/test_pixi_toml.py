@@ -153,15 +153,16 @@ platforms = [
     }
 
 
-def test_parse_named_rich_platforms(tmp_path):
-    content = """\
+@pytest.mark.parametrize("key", ["subdir", "platform"])
+def test_parse_named_rich_platforms(tmp_path: Path, key: str) -> None:
+    content = f"""\
 [workspace]
 name = "rich-platform-name-test"
 channels = ["conda-forge"]
 platforms = [
-  { platform = "linux-64", cuda = "12.0", glibc = "2.28" },
-  {name="jetson-nano", platform="linux-aarch64", cuda="12.8", archspec="armv8-a"},
-  { name = "osx-arm64" },
+  {{ {key} = "linux-64", cuda = "12.0", glibc = "2.28" }},
+  {{name="jetson-nano", {key}="linux-aarch64", cuda="12.8", archspec="armv8-a"}},
+  {{ name = "osx-arm64" }},
 ]
 
 [feature.gpu]
@@ -207,18 +208,23 @@ platforms = ["linux-64-cuda-12-0", "jetson-nano"]
         ),
         pytest.param(
             '  { cuda = "12.0" },',
-            "must set `platform` or `name`",
-            id="missing-name-and-platform",
+            "must set `subdir` or `name`",
+            id="missing-name-and-subdir",
         ),
         pytest.param(
             '  { name = "linux-64-cuda", cuda = "12.0" },',
-            "must also set `platform`",
-            id="custom-name-without-platform",
+            "must also set `subdir`",
+            id="custom-name-without-subdir",
         ),
         pytest.param(
             '  { name = "osx-arm64", platform = "linux-64" },',
-            "must use the same `platform` value",
+            "must use the same `subdir` value",
             id="subdir-name-mismatch",
+        ),
+        pytest.param(
+            '  { subdir = "linux-64", platform = "linux-64" },',
+            "cannot set both `subdir` and `platform`",
+            id="subdir-and-platform",
         ),
     ],
 )

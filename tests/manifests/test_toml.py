@@ -663,6 +663,39 @@ def test_v1_schema_envs_dir_matches_runtime(
     assert runtime_valid is valid
 
 
+@pytest.mark.parametrize(
+    ("entry", "valid"),
+    [
+        ({"subdir": "linux-64"}, True),
+        ({"name": "gpu", "subdir": "linux-64"}, True),
+        ({"platform": "linux-64"}, True),
+        ({"name": "linux-64"}, True),
+        ({"subdir": "linux-64", "platform": "linux-64"}, False),
+        ({"cuda": "12"}, False),
+    ],
+    ids=["subdir", "named-subdir", "platform", "name", "both-keys", "neither-key"],
+)
+def test_v1_schema_platform_keys_match_runtime(
+    tmp_path: Path, entry: dict[str, str], valid: bool
+) -> None:
+    schema_path = Path(__file__).parents[2] / "schema" / "conda-toml-1.schema.json"
+    schema = json.loads(schema_path.read_text(encoding="utf-8"))
+    definition = schema["$defs"]["richPlatform"]
+    try:
+        CondaTomlParser().parse_workspace_platforms([entry], tmp_path / "conda.toml")
+    except WorkspaceParseError:
+        runtime_valid = False
+    else:
+        runtime_valid = True
+
+    assert (
+        entry.keys() <= definition["properties"].keys()
+        and any(entry.keys() >= set(o["required"]) for o in definition["anyOf"])
+        and not entry.keys() >= set(definition["not"]["required"])
+    ) is valid
+    assert runtime_valid is valid
+
+
 def schema_accepts(definitions: dict, definition: dict | bool, value: object) -> bool:
     """Evaluate the JSON schema keywords that the task definitions use."""
     if isinstance(definition, bool):

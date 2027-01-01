@@ -151,8 +151,13 @@
         "name": {
           "$ref": "#/$defs/platformName"
         },
-        "platform": {
+        "subdir": {
           "$ref": "#/$defs/platform"
+        },
+        "platform": {
+          "$ref": "#/$defs/platform",
+          "deprecated": true,
+          "description": "Deprecated alias for `subdir`. Cannot be combined with `subdir`."
         },
         "archspec": {
           "type": "string"
@@ -192,9 +197,15 @@
           "required": ["name"]
         },
         {
+          "required": ["subdir"]
+        },
+        {
           "required": ["platform"]
         }
       ],
+      "not": {
+        "required": ["subdir", "platform"]
+      },
       "additionalProperties": false
     },
     "channel": {
