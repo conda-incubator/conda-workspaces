@@ -2563,9 +2563,7 @@ def write_lockfile(
     return path
 
 
-def lockfile_changes(
-    ctx: WorkspaceContext, path: Path, content: str
-) -> list[dict[str, Any]] | None:
+def lockfile_changes(path: Path, content: str) -> list[dict[str, Any]] | None:
     """Compare rendered lockfile *content* with the lockfile at *path*.
 
     Each change names an environment, platform and package with its old and
@@ -2584,11 +2582,7 @@ def lockfile_changes(
             }
             for name in loader.available_environments
             for platform in loader.platforms_for(name)
-            for record in loader.package_records_for(
-                name,
-                platform,
-                package_platform=ctx.config.platform_subdir(platform),
-            )
+            for record in loader.package_records_for(name, platform)
         }
 
     new_data = load_lockfile_data(content)
@@ -2599,7 +2593,7 @@ def lockfile_changes(
             if document_values_equal(old_data, new_data):
                 return None
             old = packages(old_data)
-        except ValueError:
+        except (OSError, ValueError):
             # A real run replaces a lockfile it cannot read, so nothing is kept.
             pass
     new = packages(new_data)

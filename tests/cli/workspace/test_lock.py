@@ -771,28 +771,86 @@ def test_lock_dry_run_reports_changes(
 
 
 @pytest.mark.parametrize(
-    "existing",
-    [
-        pytest.param("not a lockfile", id="unreadable"),
-        pytest.param(EMPTY_LOCK.replace("{}", "{default: {}}"), id="other-metadata"),
-    ],
+    ("existing", "added"),
+    [("invalid", ["keep"]), ("unreadable", ["keep"]), ("other-hash", [])],
 )
 def test_lock_dry_run_replaces_unusable_or_different_lock(
     pixi_workspace: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
-    capture_generate_lockfile: list[dict],
+    lock_content: Callable[..., str],
     existing: str,
+    added: list[str],
 ) -> None:
     """A lock that would be rewritten is never called up to date."""
     monkeypatch.chdir(pixi_workspace)
-    (pixi_workspace / "conda.lock").write_text(existing, encoding="utf-8")
+    content = lock_content(keep=("1", "conda-forge"))
+    (pixi_workspace / "conda.lock").write_text(
+        "not a lockfile"
+        if existing == "invalid"
+        else content.replace("a" * 64, "b" * 64),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        "conda_workspaces.lockfile.render_lockfile", lambda *args, **kwargs: content
+    )
+    if existing == "unreadable":
+
+        def deny(path: Path) -> None:
+            raise PermissionError(f"Permission denied: {path}")
+
+        monkeypatch.setattr("conda_workspaces.lockfile.load_lockfile_path", deny)
 
     args = make_args(_DEFAULTS, dry_run=True)
     assert execute_lock(args) == 0
 
     assert "Would update conda.lock" in capsys.readouterr().out
-    assert args.json_result == {"up_to_date": False, "changes": []}
+    assert args.json_result["up_to_date"] is False
+    assert [change["name"] for change in args.json_result["changes"]] == added
+
+
+def test_lock_dry_run_compares_with_output_path(
+    pixi_workspace: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    lock_content: Callable[..., str],
+) -> None:
+    monkeypatch.chdir(pixi_workspace)
+    content = lock_content(keep=("2", "conda-forge"))
+    (pixi_workspace / "conda.lock").write_text(content, encoding="utf-8")
+    output = pixi_workspace / "other.lock"
+    output.write_text(lock_content(keep=("1", "conda-forge")), encoding="utf-8")
+    monkeypatch.setattr(
+        "conda_workspaces.lockfile.render_lockfile", lambda *args, **kwargs: content
+    )
+
+    assert execute_lock(make_args(_DEFAULTS, dry_run=True, output=output)) == 0
+
+    assert capsys.readouterr().out.splitlines()[-2:] == [
+        "Would update other.lock",
+        "  default on linux-64: ~ keep 1 0 (conda-forge) -> 2 0 (conda-forge)",
+    ]
+
+
+@pytest.mark.usefixtures("capture_generate_lockfile")
+def test_lock_changes_do_not_emit_terminal_controls(
+    pixi_workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    payload = "spoof\x1b[2J"
+    package = {"version": payload, "build": payload, "channel": payload}
+    change = {"environment": payload, "platform": payload, "name": payload}
+    monkeypatch.setattr(
+        "conda_workspaces.cli.workspace.lock.lockfile_changes",
+        lambda *args: [{**change, "old": package, "new": package}],
+    )
+    console = Console(file=StringIO(), force_terminal=True, color_system=None)
+    monkeypatch.chdir(pixi_workspace)
+
+    assert execute_lock(make_args(_DEFAULTS, dry_run=True), console=console) == 0
+
+    output = console.file.getvalue()
+    assert "\x1b[2J" not in output
+    assert output.count(r"\x1b[2J") == 9
 
 
 def test_lock_progress_does_not_emit_terminal_controls(
