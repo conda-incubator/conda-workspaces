@@ -149,6 +149,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 - Refuse `conda workspace lock --merge` when the result doesn't fit the manifest.
   The merge used to write such a `conda.lock` and report success. It now checks
   every platform, fails with the reason and writes nothing. (#268)
+- Run workspace images that have activation scripts as any user, for example with
+  `docker run --user`. Installed scripts now keep the permissions of the original.
+  Since 0.10.0, only the user who installed them could read them. Rebuild affected
+  images.
 
 ## 0.14.1 — 2026-12-19
 
