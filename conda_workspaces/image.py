@@ -15,6 +15,9 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
+from conda.models.match_spec import MatchSpec
+from conda.models.records import PackageRecord
+
 from .archive import (
     WorkspaceArchive,
     collect_archive_files,
@@ -29,7 +32,6 @@ from .exceptions import (
 from .lockfile import (
     MAX_LOCKFILE_BYTES,
     CondaLockLoader,
-    check_lockfile_satisfiability,
     load_lockfile_data,
     lockfile_path,
 )
@@ -89,6 +91,7 @@ class WorkspaceImage:
     prefix: str
     install_inputs: list[str]
     env_vars: dict[str, str]
+    cuda: str | None
 
     @classmethod
     def prepare(
@@ -169,10 +172,10 @@ class WorkspaceImage:
             PurePosixPath(workspace)
             / ctx.env_prefix(environment).relative_to(root).as_posix()
         )
-        if any(char in prefix for char in "$'"):
+        if any(char in prefix for char in "$'\r\n"):
             raise CondaWorkspacesError(
-                "Image environment paths cannot contain dollar signs or apostrophes. "
-                "Conda activation and Dockerfile parsing interpret these characters."
+                "Image environment paths cannot contain dollar signs, apostrophes or "
+                "line breaks. Conda activation and Dockerfile parsing interpret them."
             )
         manifest = Path(config.manifest_path)
         lock = lockfile_path(ctx)
@@ -187,11 +190,21 @@ class WorkspaceImage:
                 data,
                 lock_bytes.decode("utf-8"),
             )
-            current = check_lockfile_satisfiability(config, data, platform)
+            loader = CondaLockLoader(lock, data=data)
+            # The build checks system versions inside the image, not on this machine.
+            current = loader.check_targets(
+                config,
+                [(environment, platform)],
+                match_budget_scope="target",
+                virtual_packages=False,
+            )
             if current.status != LockfileStatus.UP_TO_DATE:
                 raise LockfileStaleError(manifest, lock, reason=current.reason)
-            specs = CondaLockLoader(lock, data=data).explicit_package_specs_for(
+            specs = loader.explicit_package_specs_for(
                 platform, environment, package_platform=subdir
+            )
+            records = loader.package_records_for(
+                environment, platform, package_platform=subdir
             )
             if any(urlsplit(spec).scheme not in {"https", "http"} for spec in specs):
                 raise CondaWorkspacesError(
@@ -200,6 +213,39 @@ class WorkspaceImage:
                 )
         except (ValueError, OSError) as exc:
             raise CondaWorkspacesError(f"Cannot build from conda.lock: {exc}") from exc
+
+        cuda = resolved.system_requirement_version("cuda")
+        requirements = [
+            *(MatchSpec(spec) for record in records for spec in record.depends),
+            *resolved.conda_dependencies.values(),
+            *resolved.system_requirement_specs(),
+        ]
+        # Conda also accepts other text as exact, which could add Dockerfile lines.
+        if not re.fullmatch(r"[0-9]+(\.[0-9]+)*", cuda or "") and (
+            cuda or any(spec.name == "__cuda" for spec in requirements)
+        ):
+            raise CondaWorkspacesError(
+                f"Environment '{environment}' needs CUDA, but the manifest does not "
+                "declare an exact CUDA version to build the image for.",
+                hints=[
+                    (
+                        'Set a version such as cuda = "12.4" in '
+                        "[system-requirements] or on the platform's entry."
+                    )
+                ],
+            )
+        if cuda:
+            declared = PackageRecord.virtual_package("__cuda", cuda)
+            optional = [
+                MatchSpec(spec) for record in records for spec in record.constrains
+            ]
+            for spec in (*requirements, *optional):
+                if spec.name == "__cuda" and not spec.match(declared):
+                    raise LockfileStaleError(
+                        manifest,
+                        lock,
+                        reason=f"{spec} does not match declared CUDA version {cuda}",
+                    )
 
         files = collect_archive_files(
             root,
@@ -285,6 +331,7 @@ class WorkspaceImage:
             prefix,
             sorted(path.relative_to(root).as_posix() for path in required),
             defaults,
+            cuda,
         )
 
     @staticmethod
@@ -338,7 +385,8 @@ class WorkspaceImage:
             "--file",
             str(PurePosixPath(self.workspace) / manifest),
             "install",
-            "--locked",
+            # Already checked. Other environments may need another CUDA version.
+            "--frozen",
             "--yes",
             "--environment",
             self.environment,
@@ -395,6 +443,8 @@ class WorkspaceImage:
                 ),
                 "COPY tools /build",
                 "ENV PYTHONPATH=/build",
+                # Builders rarely have a GPU. Conda still checks everything else.
+                *([f'ENV CONDA_OVERRIDE_CUDA="{self.cuda}"'] if self.cuda else []),
                 'WORKDIR "/build"',
                 "RUN " + json.dumps([*install, "--download-only"]),
                 "RUN --network=none " + json.dumps(install),
@@ -417,6 +467,12 @@ class WorkspaceImage:
                     + json.dumps(["/build/entrypoint.sh", self.entrypoint])
                 ),
                 f'ENV PATH="{runtime_path}:$PATH"',
+                # NVIDIA's runtime hook compares this with the host's driver.
+                *(
+                    [f'ENV NVIDIA_REQUIRE_CUDA="cuda>={self.cuda}"']
+                    if self.cuda
+                    else []
+                ),
                 *(
                     f'ENV {name}="{escaped}"'
                     for name, value in self.env_vars.items()
@@ -443,6 +499,7 @@ class WorkspaceImage:
             "load": self.load,
             "push": self.push,
             "env_vars": self.env_vars,
+            "cuda": self.cuda,
         }
 
     def preview(self) -> dict[str, object]:

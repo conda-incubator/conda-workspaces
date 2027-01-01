@@ -36,6 +36,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
   `conda workspace image --env-var NAME=VALUE`. They take precedence over values
   from the manifest and activation hooks, and `docker run -e` can override them.
   (#186)
+- Build workspace images for the CUDA version in `[system-requirements]` on
+  machines without a GPU. (#187)
 
 ### Changed
 
@@ -168,6 +170,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
   images.
 - Build workspace images if the workspace name or `envs-dir` contains square brackets.
   The build failed because Docker reads them as a pattern.
+- Reject line breaks in `envs-dir` when building workspace images. They could add
+  instructions to the generated Dockerfile.
 
 ## 0.14.1 — 2026-12-19
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import os
+from contextlib import nullcontext
 from copy import deepcopy
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -5301,6 +5302,48 @@ def test_lockfile_install_checks_declared_cuda_on_this_machine(
     status = check_lockfile_satisfiability(ctx.config, data, "linux-64")
     assert status.status == LockfileStatus.UP_TO_DATE, status.reason
     with pytest.raises(CondaWorkspacesError, match="does not satisfy __cuda"):
+        LockfileInstallPlan.prepare(
+            ctx, "default", platform="linux-64", lockfile_data=data
+        )
+
+
+@pytest.mark.parametrize(
+    ("declared", "unsatisfied"),
+    [
+        ({"cuda": "12.4"}, None),
+        ({"cuda": "12.6"}, "__cuda"),
+        ({"cuda": "12.4", "glibc": "99"}, "__glibc"),
+    ],
+    ids=["same-version", "newer-version", "other-requirement"],
+)
+def test_lockfile_install_with_cuda_override_keeps_other_checks(
+    workspace_ctx_factory: Callable[..., WorkspaceContext],
+    monkeypatch: pytest.MonkeyPatch,
+    declared: dict[str, str],
+    unsatisfied: str | None,
+) -> None:
+    """Image builds set this override on machines without a GPU."""
+    monkeypatch.setenv("CONDA_OVERRIDE_CUDA", "12.4")
+    ctx = workspace_ctx_factory()
+    ctx.config.platform_system_requirements = {"linux-64": declared}
+    monkeypatch.setattr(conda_context, "_native_subdir", lambda: "linux-64")
+    monkeypatch.setattr("conda.misc.get_package_records_from_explicit", lambda urls: [])
+    data = {
+        "version": 1,
+        "environments": {
+            "default": {
+                "channels": [{"url": "https://conda.anaconda.org/conda-forge"}],
+                "packages": {"linux-64": []},
+            }
+        },
+        "packages": [],
+    }
+
+    with (
+        nullcontext()
+        if unsatisfied is None
+        else pytest.raises(CondaWorkspacesError, match=f"not satisfy {unsatisfied}")
+    ):
         LockfileInstallPlan.prepare(
             ctx, "default", platform="linux-64", lockfile_data=data
         )

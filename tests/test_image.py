@@ -5,11 +5,13 @@ from __future__ import annotations
 import json
 import subprocess
 import tarfile
+from contextlib import nullcontext
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 
+from conda_workspaces.context import WorkspaceContext
 from conda_workspaces.exceptions import (
     ArchiveError,
     CondaWorkspacesError,
@@ -19,11 +21,11 @@ from conda_workspaces.exceptions import (
     PlatformError,
 )
 from conda_workspaces.image import WorkspaceImage
+from conda_workspaces.manifests import detect_and_parse
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from conda_workspaces.context import WorkspaceContext
     from conda_workspaces.models import WorkspaceConfig
 
     from .conftest import SnapshotTree
@@ -505,6 +507,130 @@ def test_image_env_vars_are_literal_runtime_defaults(
     assert image.preview()["env_vars"] == expected_values
 
 
+@pytest.mark.parametrize(
+    ("manifest_extra", "env_vars", "cuda", "build_lines", "final_lines"),
+    [
+        ("", (), None, [], []),
+        (
+            '[system-requirements]\ncuda = "12.4"\n',
+            ("NVIDIA_REQUIRE_CUDA=cuda>=12.6",),
+            "12.4",
+            ['ENV CONDA_OVERRIDE_CUDA="12.4"'],
+            [
+                'ENV NVIDIA_REQUIRE_CUDA="cuda>=12.4"',
+                'ENV NVIDIA_REQUIRE_CUDA="cuda>=12.6"',
+            ],
+        ),
+    ],
+    ids=["no-cuda", "cuda"],
+)
+def test_image_builds_for_declared_cuda(
+    image_workspace: Callable[..., tuple[WorkspaceConfig, WorkspaceContext]],
+    tmp_path: Path,
+    manifest_extra: str,
+    env_vars: tuple[str, ...],
+    cuda: str | None,
+    build_lines: list[str],
+    final_lines: list[str],
+) -> None:
+    config, ctx = image_workspace(manifest_extra=manifest_extra)
+    image = WorkspaceImage.prepare(
+        config,
+        ctx,
+        environment="default",
+        platform="linux-64",
+        command=("python", "app.py"),
+        output=tmp_path / "result.oci.tar",
+        env_vars=env_vars,
+    )
+    build, final = image.recipe().split(" AS build\n", 1)[1].split("\nFROM ", 1)
+
+    before_install = build.split("\nRUN ", 1)[0].splitlines()
+    assert [line for line in before_install if "CUDA" in line] == build_lines
+    assert [line for line in final.splitlines() if "CUDA" in line] == final_lines
+    assert image.preview()["cuda"] == cuda
+
+
+@pytest.mark.parametrize("host_cuda", [None, "12.2"], ids=["no-gpu", "older-gpu"])
+@pytest.mark.parametrize(
+    ("package", "declared", "error"),
+    [
+        ({"depends": ["__cuda >=12"]}, "", "exact CUDA"),
+        ({"constrains": ["__cuda >=12"]}, "", None),
+        ({"depends": ["__glibc >=2.17"]}, "", None),
+        ({"depends": ["__cuda >=12.4"]}, 'cuda = "12.4"', None),
+        ({"depends": ["__cuda >=13"]}, 'cuda = "12.4"', "declared CUDA version 12.4"),
+        (
+            {"constrains": ["__cuda >=13"]},
+            'cuda = "12.4"',
+            "declared CUDA version 12.4",
+        ),
+        ({}, 'cuda = "12.*"', "exact CUDA"),
+        ({}, '[dependencies]\n__cuda = ">=12"', "exact CUDA"),
+        ({}, 'cuda = "12.4 @\\nRUN id"', "exact CUDA"),
+        ({}, 'cuda = "::__x @\\nRUN id"', "exact CUDA"),
+    ],
+    ids=[
+        "undeclared",
+        "undeclared-optional",
+        "no-cuda",
+        "declared",
+        "declared-too-old",
+        "declared-too-old-optional",
+        "range",
+        "direct-dependency",
+        "extra-line",
+        "other-name",
+    ],
+)
+def test_image_checks_packages_against_declared_cuda(
+    image_workspace: Callable[..., tuple[WorkspaceConfig, WorkspaceContext]],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    package: dict[str, list[str]],
+    declared: str,
+    error: str | None,
+    host_cuda: str | None,
+) -> None:
+    """The CUDA version of the machine that builds the image doesn't count."""
+    monkeypatch.delenv("CONDA_OVERRIDE_CUDA", raising=False)
+    if host_cuda:
+        monkeypatch.setenv("CONDA_OVERRIDE_CUDA", host_cuda)
+    config, _ = image_workspace(manifest_extra=f"[system-requirements]\n{declared}\n")
+    manifest = Path(config.manifest_path)
+    channel = "https://conda.anaconda.org/conda-forge"
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8").replace(
+            "channels = []", f'channels = ["{channel}"]'
+        ),
+        encoding="utf-8",
+    )
+    url = f"{channel}/linux-64/gpu-tool-1.0-0.conda"
+    lock = manifest.with_name("conda.lock")
+    data = json.loads(lock.read_text(encoding="utf-8"))
+    data["environments"]["default"] = {
+        "channels": [{"url": channel}],
+        "packages": {"linux-64": [{"conda": url}]},
+    }
+    data["packages"] = [{"conda": url, "sha256": "a" * 64, **package}]
+    lock.write_text(json.dumps(data), encoding="utf-8")
+    _, config = detect_and_parse(manifest)
+
+    with (
+        nullcontext()
+        if error is None
+        else pytest.raises(CondaWorkspacesError, match=error)
+    ):
+        WorkspaceImage.prepare(
+            config,
+            WorkspaceContext(config),
+            environment="default",
+            platform="linux-64",
+            command=("python", "app.py"),
+            output=tmp_path / "result.oci.tar",
+        )
+
+
 def test_image_install_does_not_depend_on_other_project_files(
     image_workspace: Callable[..., tuple[WorkspaceConfig, WorkspaceContext]],
     tmp_path: Path,
@@ -654,7 +780,7 @@ def test_image_uses_custom_environment_path_without_archiving_host_environment(
             "workspace",
             "--file",
         ]
-        assert "--locked" in command
+        assert "--frozen" in command
     assert install_commands[0][-1] == "--download-only"
     assert "--download-only" not in install_commands[1]
     assert "RUN --network=none " + json.dumps(install_commands[1]) in image.recipe()
@@ -690,7 +816,9 @@ def test_image_uses_custom_environment_path_without_archiving_host_environment(
     "component", ["envs-dir", "environment-name"], ids=["envs-dir", "environment"]
 )
 @pytest.mark.parametrize(
-    "name", ["runtime${PATH}", "runtime's envs"], ids=["dollar", "apostrophe"]
+    "name",
+    ["runtime${PATH}", "runtime's envs", "runtime\nRUN id\n#"],
+    ids=["dollar", "apostrophe", "line-break"],
 )
 def test_image_rejects_unsupported_characters_in_environment_prefix(
     image_workspace: Callable[..., tuple[WorkspaceConfig, WorkspaceContext]],
@@ -700,7 +828,7 @@ def test_image_rejects_unsupported_characters_in_environment_prefix(
 ) -> None:
     environment = name if component == "environment-name" else "default"
     config, ctx = image_workspace(
-        manifest_extra=f'[environments]\n"{environment}" = []\n'
+        manifest_extra=f"[environments]\n{json.dumps(environment)} = []\n"
     )
     if component == "envs-dir":
         config.envs_dir = name
@@ -710,7 +838,9 @@ def test_image_rejects_unsupported_characters_in_environment_prefix(
         data["environments"][environment] = data["environments"]["default"]
         lock.write_text(json.dumps(data), encoding="utf-8")
 
-    with pytest.raises(CondaWorkspacesError, match="dollar signs or apostrophes"):
+    with pytest.raises(
+        CondaWorkspacesError, match="paths cannot contain|Environment name"
+    ):
         WorkspaceImage.prepare(
             config,
             ctx,

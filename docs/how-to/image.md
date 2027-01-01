@@ -91,14 +91,16 @@ equivalent to:
 
 ```dockerfile
 RUN /opt/conda/bin/python -m conda workspace install \
-    --locked -e runtime --platform linux-64 --download-only
+    --frozen -e runtime --platform linux-64 --download-only
 RUN --network=none /opt/conda/bin/python -m conda workspace install \
-    --locked -e runtime --platform linux-64
+    --frozen -e runtime --platform linux-64
 ```
 
-The first phase validates the lockfile and fetches its packages without
-creating an environment. The second installs the locked environment with
-networking disabled. The generated commands use the selected manifest, environment, and platform.
+`conda workspace image` checks that the lockfile matches the manifest before it
+starts the build, so both phases use `--frozen`. The first phase fetches the
+packages without creating an environment. The second installs the locked
+environment with networking disabled. The generated commands use the selected
+manifest, environment, and platform.
 `conda_workspaces.image_entrypoint` then renders the runtime activation wrapper.
 
 The base must not already contain the selected workspace path, such as
@@ -140,6 +142,47 @@ other variables that conda or bash controls, such as `PWD`.
 
 Anyone with the image can read these values, so don't use `--env-var` for
 passwords or tokens. Pass those when you start the container.
+
+## Build for NVIDIA GPUs
+
+Declare the CUDA version that the environment needs in the manifest, then lock
+and build as usual. The machine that builds the image doesn't need a GPU:
+
+```toml
+[system-requirements]
+cuda = "12.4"
+```
+
+You can also set `cuda` on an entry in
+[`platforms`](../reference/conda-toml-spec.md). It overrides this table.
+
+The build treats the declared version as available when it checks the locked
+packages. All other checks stay the same. The command stops before building if
+the environment needs CUDA and the manifest declares no exact version, or if a
+locked package doesn't accept the declared one. A package whose install script
+uses the GPU still can't be installed without one.
+
+The default base image works, because the packages in the environment provide the
+CUDA libraries. Only the driver comes from the host. It has to support the
+declared version or a newer one. For Docker, the host also needs the
+[NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html).
+Give the container access to the GPUs when you start it:
+
+```bash
+docker run --rm --gpus all myapp:latest
+```
+
+With Apptainer, add `--nv` to the command in
+[Run with Apptainer](#run-with-apptainer). On WSL, `--nv` alone doesn't find the
+GPU, so also add these options:
+
+```bash
+--bind /dev/dxg --bind /usr/lib/wsl --env LD_LIBRARY_PATH=/usr/lib/wsl/lib
+```
+
+The image stores the declared version in `NVIDIA_REQUIRE_CUDA`. NVIDIA's runtime
+hook for Docker doesn't start the container if the driver is too old. Docker with
+CDI and Apptainer's `--nv` don't check it, so the program fails later instead.
 
 ## Extend the image
 
@@ -282,8 +325,8 @@ conda workspace image -e runtime --platform linux-64 \
 The preview includes the recipe, build package names, selected files, environment,
 platform, base, tags, environment defaults, and destination. Successful builds
 return these fields in JSON: `environment`, `workspace`, `prefix`, `platform`,
-`oci_platform`, `tags`, `output`, `load`, `push`, `env_vars`, `digest`, and
-`image_id`. Build logs go to stderr.
+`oci_platform`, `tags`, `output`, `load`, `push`, `env_vars`, `cuda`, `digest`,
+and `image_id`. Build logs go to stderr.
 
 Project files follow the existing [archive selection rules](../features/archives.md).
 Git workspaces include tracked files, plus the manifest and lockfile when
