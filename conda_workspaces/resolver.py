@@ -179,7 +179,14 @@ class ResolvedEnvironment:
         for name, version in self.system_requirements.items():
             name = name.removeprefix("__")
             name = self._SYSTEM_REQUIREMENT_NAMES.get(name, name)
-            specs.append(MatchSpec(f"__{name} >={version}"))
+            try:
+                specs.append(MatchSpec(f"__{name} >={version}"))
+            except ValueError as exc:
+                raise CondaWorkspacesError(
+                    f"Invalid version '{version}' for '{name}' in the system "
+                    "requirements of the manifest.",
+                    hints=["Use only a version number, without an operator."],
+                ) from exc
         return specs
 
     def virtual_package_overrides(self, platform: str) -> dict[str, str]:

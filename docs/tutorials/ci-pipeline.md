@@ -55,7 +55,7 @@ the CI job fails with this error:
 LockfileStaleError: Lockfile 'conda.lock' does not satisfy manifest 'conda.toml'.
 (Dependency 'requests' is required by environment 'default' but not found
 in the lockfile for platform 'linux-64')
-Run 'conda workspace lock' to update it, or use --frozen to install anyway.
+Run 'conda workspace lock' to update it, or use --frozen to skip this comparison.
 ```
 
 The developer fixes this locally by running `conda workspace lock` (or

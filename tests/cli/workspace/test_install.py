@@ -1122,7 +1122,7 @@ def test_install_locked_validates_freshness(
     manifest.write_text(manifest.read_text(encoding="utf-8"), encoding="utf-8")
 
     args = make_args(_DEFAULTS, locked=True)
-    with pytest.raises(LockfileStaleError):
+    with pytest.raises(LockfileStaleError, match="use --frozen"):
         execute_install(args)
 
 

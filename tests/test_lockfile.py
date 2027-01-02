@@ -5,7 +5,9 @@ from __future__ import annotations
 import io
 import json
 import os
+from contextlib import nullcontext
 from copy import deepcopy
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -3856,6 +3858,11 @@ def test_lockfile_install_keeps_locked_target_when_manifest_changes(
         ("system-alias", "2.17", True),
         ("system-alias", "2.31", False),
         ("requested", None, True),
+        ("locked-depends", None, True),
+        ("locked-depends", "2.17", True),
+        ("locked-depends", "2.31", False),
+        ("locked-constrains", None, False),
+        ("locked-constrains", "2.17", True),
     ],
     ids=[
         "required-absent",
@@ -3867,21 +3874,41 @@ def test_lockfile_install_keeps_locked_target_when_manifest_changes(
         "system-alias-old",
         "system-alias-compatible",
         "requested-absent",
+        "locked-required-absent",
+        "locked-required-old",
+        "locked-required-compatible",
+        "locked-optional-absent",
+        "locked-optional-old",
     ],
 )
+@pytest.mark.parametrize(
+    ("platform", "prefix"),
+    [("linux-64", None), (None, None), ("linux-64", "image")],
+    ids=["platform", "locked-platform", "prefix"],
+)
 def test_lockfile_install_checks_actual_virtual_packages_before_prefix_creation(
+    tmp_path: Path,
     workspace_ctx_factory: Callable[..., WorkspaceContext],
     monkeypatch: pytest.MonkeyPatch,
     install_record: PrefixRecord,
     source: str,
     version: str | None,
     rejected: bool,
+    platform: str | None,
+    prefix: str | None,
 ) -> None:
     ctx = workspace_ctx_factory()
     monkeypatch.setattr(conda_context, "_subdir", "osx-arm64")
     monkeypatch.setattr(conda_context, "_native_subdir", lambda: "linux-64")
+    channel = "https://conda.anaconda.org/conda-forge"
+    url = f"{channel}/linux-64/python-3.12-0.conda"
+    other = f"{channel}/noarch/tzdata-2026a-0.conda"
+    locked = {"conda": url, "sha256": "a" * 64}
     if source in {"depends", "constrains"}:
         setattr(install_record, source, ["__glibc >=2.28"])
+    elif source.startswith("locked-"):
+        # Repodata patches can add requirements that the package itself lacks.
+        locked[source.removeprefix("locked-")] = ["__glibc >=2.28"]
     elif source == "system-alias":
         ctx.config.features["default"].system_requirements = {"libc": "2.28"}
     else:
@@ -3911,21 +3938,66 @@ def test_lockfile_install_checks_actual_virtual_packages_before_prefix_creation(
     )
     data = {
         "version": 1,
-        "environments": {"default": {"channels": [], "packages": {"linux-64": []}}},
-        "packages": [],
+        "environments": {
+            "default": {
+                "channels": [{"url": channel}],
+                "packages": {"linux-64": [{"conda": other}, {"conda": url}]},
+            }
+        },
+        "packages": [{"conda": other, "sha256": "b" * 64}, locked],
     }
+    prepare = partial(
+        LockfileInstallPlan.prepare,
+        ctx,
+        "default",
+        platform=platform,
+        prefix=tmp_path / prefix if prefix else None,
+        use_locked_platform=platform is None,
+        lockfile_data=data,
+    )
     if rejected:
         with pytest.raises(CondaWorkspacesError, match="__glibc"):
-            LockfileInstallPlan.prepare(
-                ctx, "default", platform="linux-64", lockfile_data=data
-            )
+            prepare()
     else:
-        LockfileInstallPlan.prepare(
-            ctx, "default", platform="linux-64", lockfile_data=data
-        )
+        prepare()
     assert observed_subdirs == ["linux-64"]
     assert conda_context.subdir == "osx-arm64"
     assert not ctx.env_prefix("default").exists()
+
+
+@pytest.mark.parametrize(
+    ("metadata", "reason"),
+    [
+        ({"depends": "python"}, "depends"),
+        ({"build_number": "first"}, "build_number"),
+        ({"name": "numpy"}, "name metadata"),
+    ],
+    ids=["list", "number", "name"],
+)
+def test_lockfile_install_names_invalid_package_metadata(
+    workspace_ctx_factory: Callable[..., WorkspaceContext],
+    monkeypatch: pytest.MonkeyPatch,
+    metadata: dict[str, str],
+    reason: str,
+) -> None:
+    monkeypatch.setattr(conda_context, "_native_subdir", lambda: "linux-64")
+    channel = "https://conda.anaconda.org/conda-forge"
+    url = f"{channel}/linux-64/python-3.12-0.conda"
+    data = {
+        "version": 1,
+        "environments": {
+            "default": {
+                "channels": [{"url": channel}],
+                "packages": {"linux-64": [{"conda": url}]},
+            }
+        },
+        "packages": [{"conda": url, "sha256": "a" * 64, **metadata}],
+    }
+
+    with pytest.raises(LockfileIntegrityError, match=reason):
+        LockfileInstallPlan.prepare(
+            workspace_ctx_factory(), "default", platform="linux-64", lockfile_data=data
+        )
 
 
 def test_install_from_lockfile_rejects_explicit_prefix_replacement(
@@ -3960,8 +4032,8 @@ def test_install_from_lockfile(
 ) -> None:
     """install_from_lockfile validates URLs before its dry-run write boundary."""
     ctx = workspace_ctx_factory()
-    python_url = "https://example.com/channel/linux-64/python.conda"
-    numpy_url = "https://example.com/channel/noarch/numpy.conda"
+    python_url = "https://example.com/channel/linux-64/python-3.12-0.conda"
+    numpy_url = "https://example.com/channel/noarch/numpy-2.0-0.conda"
     python_sha256 = "a" * 64
     numpy_md5 = "b" * 32
 
@@ -5037,7 +5109,7 @@ def test_install_from_lockfile_explicit_prefix_override(
 ) -> None:
     """install_from_lockfile can install elsewhere while embedding a final prefix."""
     ctx = workspace_ctx_factory()
-    package_url = "https://example.com/channel/linux-64/python.conda"
+    package_url = "https://example.com/channel/linux-64/python-3.12-0.conda"
     package_sha256 = "a" * 64
 
     lockfile = tmp_path / LOCKFILE_NAME
@@ -5274,20 +5346,15 @@ def test_declared_cuda_is_used_without_cuda_on_the_machine(
     assert [record.version for record in records if record.name == "__cuda"] == expected
 
 
-def test_lockfile_install_checks_declared_cuda_on_this_machine(
+@pytest.fixture
+def empty_linux_lock(
     workspace_ctx_factory: Callable[..., WorkspaceContext],
     monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A lockfile that is current for the declared CUDA still needs real CUDA."""
-    monkeypatch.delenv("CONDA_OVERRIDE_CUDA", raising=False)
-    monkeypatch.setattr(
-        "conda.plugins.virtual_packages.cuda.cached_cuda_version", lambda: NULL
-    )
-    ctx = workspace_ctx_factory()
-    ctx.config.platform_system_requirements = {"linux-64": {"cuda": "12"}}
+) -> tuple[WorkspaceContext, dict[str, Any]]:
+    """A linux-64 lockfile without packages, usable from any machine."""
     monkeypatch.setattr(conda_context, "_native_subdir", lambda: "linux-64")
     monkeypatch.setattr("conda.misc.get_package_records_from_explicit", lambda urls: [])
-    data = {
+    return workspace_ctx_factory(), {
         "version": 1,
         "environments": {
             "default": {
@@ -5298,9 +5365,52 @@ def test_lockfile_install_checks_declared_cuda_on_this_machine(
         "packages": [],
     }
 
+
+def test_lockfile_install_checks_declared_cuda_on_this_machine(
+    empty_linux_lock: tuple[WorkspaceContext, dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A lockfile that is current for the declared CUDA still needs real CUDA."""
+    monkeypatch.delenv("CONDA_OVERRIDE_CUDA", raising=False)
+    monkeypatch.setattr(
+        "conda.plugins.virtual_packages.cuda.cached_cuda_version", lambda: NULL
+    )
+    ctx, data = empty_linux_lock
+    ctx.config.platform_system_requirements = {"linux-64": {"cuda": "12"}}
+
     status = check_lockfile_satisfiability(ctx.config, data, "linux-64")
     assert status.status == LockfileStatus.UP_TO_DATE, status.reason
     with pytest.raises(CondaWorkspacesError, match="does not satisfy __cuda"):
+        LockfileInstallPlan.prepare(
+            ctx, "default", platform="linux-64", lockfile_data=data
+        )
+
+
+@pytest.mark.parametrize(
+    ("declared", "unsatisfied"),
+    [
+        ({"cuda": "12.4"}, None),
+        ({"cuda": "12.6"}, "__cuda"),
+        ({"cuda": "12.4", "glibc": "99"}, "__glibc"),
+    ],
+    ids=["same-version", "newer-version", "other-requirement"],
+)
+def test_lockfile_install_with_cuda_override_keeps_other_checks(
+    empty_linux_lock: tuple[WorkspaceContext, dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+    declared: dict[str, str],
+    unsatisfied: str | None,
+) -> None:
+    """Image builds set this override on machines without a GPU."""
+    monkeypatch.setenv("CONDA_OVERRIDE_CUDA", "12.4")
+    ctx, data = empty_linux_lock
+    ctx.config.platform_system_requirements = {"linux-64": declared}
+
+    with (
+        nullcontext()
+        if unsatisfied is None
+        else pytest.raises(CondaWorkspacesError, match=f"not satisfy {unsatisfied}")
+    ):
         LockfileInstallPlan.prepare(
             ctx, "default", platform="linux-64", lockfile_data=data
         )

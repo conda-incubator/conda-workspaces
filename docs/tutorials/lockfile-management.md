@@ -143,7 +143,7 @@ The error message tells you what to do:
 LockfileStaleError: Lockfile 'conda.lock' does not satisfy manifest 'conda.toml'.
 (Dependency 'httpx' is required by environment 'default' but not found
 in the lockfile for platform 'osx-arm64')
-Run 'conda workspace lock' to update it, or use --frozen to install anyway.
+Run 'conda workspace lock' to update it, or use --frozen to skip this comparison.
 ```
 
 Fix it by updating the lockfile first:

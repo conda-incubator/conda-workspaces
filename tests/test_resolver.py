@@ -400,6 +400,15 @@ def test_system_requirement_specs(name: str, canonical: str, prefix: str) -> Non
     assert resolved.system_requirement_version(f"{prefix}{name}") == "2.17"
 
 
+def test_system_requirement_specs_names_invalid_version() -> None:
+    resolved = ResolvedEnvironment(
+        name="default", system_requirements={"cuda": ">=12.4"}
+    )
+
+    with pytest.raises(CondaWorkspacesError, match="'>=12.4' for 'cuda'"):
+        resolved.system_requirement_specs()
+
+
 def test_resolve_system_requirements_merged():
     """System requirements are merged across features."""
     default_feat = Feature(

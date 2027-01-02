@@ -91,14 +91,17 @@ equivalent to:
 
 ```dockerfile
 RUN /opt/conda/bin/python -m conda workspace install \
-    --locked -e runtime --platform linux-64 --download-only
+    --frozen -e runtime --platform linux-64 --download-only
 RUN --network=none /opt/conda/bin/python -m conda workspace install \
-    --locked -e runtime --platform linux-64
+    --frozen -e runtime --platform linux-64
 ```
 
-The first phase validates the lockfile and fetches its packages without
-creating an environment. The second installs the locked environment with
-networking disabled. The generated commands use the selected manifest, environment, and platform.
+`conda workspace image` has already checked the selected environment in the
+lockfile against the manifest, so both phases use `--frozen`. They still check
+system requirements such as glibc. The first phase fetches the packages without
+creating an environment. The second installs them with
+networking disabled. The generated commands use the selected manifest, environment,
+and platform.
 `conda_workspaces.image_entrypoint` then renders the runtime activation wrapper.
 
 The base must not already contain the selected workspace path, such as
@@ -140,6 +143,53 @@ other variables that conda or bash controls, such as `PWD`.
 
 Anyone with the image can read these values, so don't use `--env-var` for
 passwords or tokens. Pass those when you start the container.
+
+## Build for NVIDIA GPUs
+
+You can build an image for CUDA on a machine without a GPU. Declare the CUDA
+version in the manifest, add the CUDA packages you need to its dependencies, then
+lock and build as usual:
+
+```toml
+[system-requirements]
+cuda = "12.4"
+```
+
+The version only says what the host supports. It doesn't install any CUDA libraries.
+A `cuda` version on an entry in [`platforms`](../reference/conda-toml-spec.md)
+works too, and takes precedence.
+
+The build assumes that this CUDA version is available and checks everything else
+as usual. If the environment needs CUDA and the manifest has no exact version, the
+command stops before it builds anything. It also stops if a locked package doesn't
+work with the declared version. Packages that use the GPU while they install still
+need one.
+
+You don't need a special base image. The CUDA libraries come from the packages in
+the environment, and the host only provides the driver, which has to support the
+declared version or a newer one. To use Docker, install the
+[NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html)
+on the host and give the container access to the GPUs:
+
+```bash
+docker run --rm --gpus all myapp:latest
+```
+
+With Apptainer, add `--nv` to the command in
+[Run with Apptainer](#run-with-apptainer). On WSL, `--nv` doesn't find the GPU by
+itself, so add these options too:
+
+```bash
+--bind /dev/dxg --bind /usr/lib/wsl --env LD_LIBRARY_PATH=/usr/lib/wsl/lib
+```
+
+The image stores the declared version in `NVIDIA_REQUIRE_CUDA`. If Docker uses
+NVIDIA's runtime hook, it won't start the container with a driver that is too old.
+Docker with CDI and Apptainer's `--nv` start it anyway, and your program may fail
+when it uses the GPU.
+
+This value replaces the one from a base image such as `nvidia/cuda`, which may
+also allow certain older drivers. Use `--env-var` to set a different value.
 
 ## Extend the image
 
@@ -282,8 +332,8 @@ conda workspace image -e runtime --platform linux-64 \
 The preview includes the recipe, build package names, selected files, environment,
 platform, base, tags, environment defaults, and destination. Successful builds
 return these fields in JSON: `environment`, `workspace`, `prefix`, `platform`,
-`oci_platform`, `tags`, `output`, `load`, `push`, `env_vars`, `digest`, and
-`image_id`. Build logs go to stderr.
+`oci_platform`, `tags`, `output`, `load`, `push`, `env_vars`, `cuda`, `digest`,
+and `image_id`. Build logs go to stderr.
 
 Project files follow the existing [archive selection rules](../features/archives.md).
 Git workspaces include tracked files, plus the manifest and lockfile when

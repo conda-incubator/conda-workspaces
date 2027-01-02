@@ -235,6 +235,7 @@ Use `-e` to narrow the selection.
 
 `conda workspace install --locked` requires a current lockfile. `--frozen`
 uses the existing lockfile without checking whether the manifest has changed.
+Both stop if the machine doesn't meet the system requirements in the lockfile.
 Without `--platform`, frozen installs choose a compatible target from the
 lockfile, even if the manifest's platform restrictions have changed. Without
 `-e`, the environment names considered still come from the current manifest.
@@ -330,9 +331,10 @@ dependencies use the existing conda-pypi integration.
 `--base-image` selects the Linux base. `--builder` reuses an existing Buildx
 builder. `--env-var NAME=VALUE` sets a default environment variable for running
 containers and may be repeated. The image stores the values, so don't use it for
-secrets. `--dry-run` previews the recipe and inputs without invoking Docker.
-`--json` returns the environment, conda and OCI platforms, tags, destination,
-environment defaults, and resulting image digests. See [Build a workspace image](../how-to/image.md)
+secrets. Images for CUDA use the `cuda` version from the manifest, so the machine
+that builds them only needs a GPU if a package uses it during installation. `--dry-run` previews the recipe and inputs without
+invoking Docker. `--json` returns the environment, conda and OCI platforms, tags,
+destination, environment defaults, CUDA version, and resulting image digests. See [Build a workspace image](../how-to/image.md)
 for the complete workflow and source restrictions.
 
 ### Workspace launchers

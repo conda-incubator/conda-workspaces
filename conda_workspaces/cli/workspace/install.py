@@ -145,6 +145,7 @@ def execute_install(args: argparse.Namespace, *, console: Console | None = None)
                         Path(config.manifest_path),
                         lockfile_path(ctx),
                         reason=lock.reason,
+                        frozen_hint=True,
                     )
                 use_lockfile = True
             elif lock.status == LockfileStatus.UP_TO_DATE:
@@ -250,6 +251,7 @@ def install_from_lockfile_all(
                 Path(config.manifest_path),
                 path,
                 reason=current.reason,
+                frozen_hint=True,
             )
     lockfile_loader = CondaLockLoader(path, data=lockfile_data)
     with isolated_package_cache(dry_run):

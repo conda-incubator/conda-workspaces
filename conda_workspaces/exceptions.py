@@ -336,6 +336,7 @@ class LockfileStaleError(CondaWorkspacesError):
         lockfile: str | Path,
         *,
         reason: str = "",
+        frozen_hint: bool = False,
     ) -> None:
         self.manifest = manifest
         self.lockfile = lockfile
@@ -346,9 +347,9 @@ class LockfileStaleError(CondaWorkspacesError):
         super().__init__(
             msg,
             hints=[
-                (
-                    "Run 'conda workspace lock' to update it,"
-                    " or use --frozen to install anyway."
+                "Run 'conda workspace lock' to update it"
+                + (
+                    ", or use --frozen to skip this comparison." if frozen_hint else "."
                 ),
             ],
         )
