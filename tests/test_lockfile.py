@@ -7,6 +7,7 @@ import json
 import os
 from contextlib import nullcontext
 from copy import deepcopy
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -3880,19 +3881,28 @@ def test_lockfile_install_keeps_locked_target_when_manifest_changes(
         "locked-optional-old",
     ],
 )
+@pytest.mark.parametrize(
+    ("platform", "prefix"),
+    [("linux-64", None), (None, None), ("linux-64", "image")],
+    ids=["platform", "locked-platform", "prefix"],
+)
 def test_lockfile_install_checks_actual_virtual_packages_before_prefix_creation(
+    tmp_path: Path,
     workspace_ctx_factory: Callable[..., WorkspaceContext],
     monkeypatch: pytest.MonkeyPatch,
     install_record: PrefixRecord,
     source: str,
     version: str | None,
     rejected: bool,
+    platform: str | None,
+    prefix: str | None,
 ) -> None:
     ctx = workspace_ctx_factory()
     monkeypatch.setattr(conda_context, "_subdir", "osx-arm64")
     monkeypatch.setattr(conda_context, "_native_subdir", lambda: "linux-64")
     channel = "https://conda.anaconda.org/conda-forge"
     url = f"{channel}/linux-64/python-3.12-0.conda"
+    other = f"{channel}/noarch/tzdata-2026a-0.conda"
     locked = {"conda": url, "sha256": "a" * 64}
     if source in {"depends", "constrains"}:
         setattr(install_record, source, ["__glibc >=2.28"])
@@ -3931,23 +3941,63 @@ def test_lockfile_install_checks_actual_virtual_packages_before_prefix_creation(
         "environments": {
             "default": {
                 "channels": [{"url": channel}],
-                "packages": {"linux-64": [{"conda": url}]},
+                "packages": {"linux-64": [{"conda": other}, {"conda": url}]},
             }
         },
-        "packages": [locked],
+        "packages": [{"conda": other, "sha256": "b" * 64}, locked],
     }
+    prepare = partial(
+        LockfileInstallPlan.prepare,
+        ctx,
+        "default",
+        platform=platform,
+        prefix=tmp_path / prefix if prefix else None,
+        use_locked_platform=platform is None,
+        lockfile_data=data,
+    )
     if rejected:
         with pytest.raises(CondaWorkspacesError, match="__glibc"):
-            LockfileInstallPlan.prepare(
-                ctx, "default", platform="linux-64", lockfile_data=data
-            )
+            prepare()
     else:
-        LockfileInstallPlan.prepare(
-            ctx, "default", platform="linux-64", lockfile_data=data
-        )
+        prepare()
     assert observed_subdirs == ["linux-64"]
     assert conda_context.subdir == "osx-arm64"
     assert not ctx.env_prefix("default").exists()
+
+
+@pytest.mark.parametrize(
+    ("metadata", "reason"),
+    [
+        ({"depends": "python"}, "depends"),
+        ({"build_number": "first"}, "build_number"),
+        ({"name": "numpy"}, "name metadata"),
+    ],
+    ids=["list", "number", "name"],
+)
+def test_lockfile_install_names_invalid_package_metadata(
+    workspace_ctx_factory: Callable[..., WorkspaceContext],
+    monkeypatch: pytest.MonkeyPatch,
+    metadata: dict[str, str],
+    reason: str,
+) -> None:
+    monkeypatch.setattr(conda_context, "_native_subdir", lambda: "linux-64")
+    channel = "https://conda.anaconda.org/conda-forge"
+    url = f"{channel}/linux-64/python-3.12-0.conda"
+    data = {
+        "version": 1,
+        "environments": {
+            "default": {
+                "channels": [{"url": channel}],
+                "packages": {"linux-64": [{"conda": url}]},
+            }
+        },
+        "packages": [{"conda": url, "sha256": "a" * 64, **metadata}],
+    }
+
+    with pytest.raises(LockfileIntegrityError, match=reason):
+        LockfileInstallPlan.prepare(
+            workspace_ctx_factory(), "default", platform="linux-64", lockfile_data=data
+        )
 
 
 def test_install_from_lockfile_rejects_explicit_prefix_replacement(

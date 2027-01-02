@@ -3206,13 +3206,16 @@ class LockfileInstallPlan:
                 env_name,
                 package_platform=package_platform,
             )
+        except (ValueError, OSError) as exc:
+            raise LockfileNotFoundError(env_name, path) from exc
+        try:
             locked = lockfile_loader.package_records_for(
                 env_name,
                 lock_platform,
                 package_platform=package_platform,
             )
-        except (ValueError, OSError) as exc:
-            raise LockfileNotFoundError(env_name, path) from exc
+        except (TypeError, ValueError) as exc:  # Conda's ValidationError is a TypeError
+            raise LockfileIntegrityError(path, str(exc)) from exc
 
         if prefix is None:
             ctx.require_envs_dir_outside_environments()

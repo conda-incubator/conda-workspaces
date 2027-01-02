@@ -348,7 +348,9 @@ class LockfileStaleError(CondaWorkspacesError):
             msg,
             hints=[
                 "Run 'conda workspace lock' to update it"
-                + (", or use --frozen to install anyway." if frozen_hint else "."),
+                + (
+                    ", or use --frozen to skip this comparison." if frozen_hint else "."
+                ),
             ],
         )
 
