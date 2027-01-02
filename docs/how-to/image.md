@@ -264,6 +264,11 @@ To share the exact SIF file, push it to a registry that accepts OCI artifacts:
 
 ```bash
 apptainer push myapp.sif oras://registry.example.org/myapp:sif
+```
+
+Others can then download it:
+
+```bash
 apptainer pull myapp.sif oras://registry.example.org/myapp:sif
 ```
 
