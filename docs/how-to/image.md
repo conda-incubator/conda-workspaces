@@ -110,10 +110,49 @@ prevents files from an earlier version of the selected workspace or environment
 surviving a new build. Extend an existing workspace image with a downstream
 Dockerfile.
 
-Each invocation builds one workspace and selects one default runtime command.
+Each invocation builds one workspace and selects one default command or task.
 Named workspace directories can coexist, each keeping its own manifest,
 environment, and activation wrapper. Their task and dependency graphs remain
 separate.
+
+## Start with a task
+
+Use `--task` instead of a command to start the container with a task from the
+manifest:
+
+```bash
+conda workspace image --task check --platform linux-64 -t myapp:latest --load
+
+docker run --rm myapp:latest
+```
+
+The container runs the task with `conda task run`, after the tasks it depends on.
+Arguments after the image name become the values of the task's `args`, in the same
+order. They can start with a dash. The task ignores any others:
+
+```bash
+docker run --rm myapp:latest tests/unit
+```
+
+The image contains every environment that the task and its dependencies use. `-e`
+works as it does for `conda task run`. Without it, the task runs in its
+`default-environment`, or in `default` if it has none. Every task has to be in the
+manifest and run inside the workspace directory.
+
+The container ends with the exit code of the task. `docker stop` gives a running
+task time to clean up, 10 seconds by default.
+
+Images that start with a task differ from other workspace images:
+
+- They include conda and conda-workspaces, which adds more than 400 MB. The base
+  image must not contain `/opt/conda`.
+- They need a writable `/tmp` for activation scripts and the task cache. If you use
+  `docker run --read-only`, add `--tmpfs /tmp`. The cache starts empty in each
+  container.
+- Variables from the manifest, activation hooks and the task's `env` replace values
+  from `--env-var` and `docker run -e`. Tasks with `clean-env` don't get those values.
+- They don't have a `workspace-entrypoint`. To run something else, use
+  `docker run --entrypoint`.
 
 ## Set environment defaults
 
@@ -127,8 +166,9 @@ conda workspace image -e runtime --platform linux-64 \
 ```
 
 Values are used literally, without shell expansion. They replace values that the
-manifest or an activation hook sets for the same variable. To change one for a
-single container, use `docker run -e`:
+manifest or an activation hook sets for the same variable, except in images that
+[start with a task](#start-with-a-task). To change one for a single container, use
+`docker run -e`:
 
 ```bash
 docker run --rm -e APP_MODE=debug myapp:latest
@@ -331,9 +371,9 @@ conda workspace image -e runtime --platform linux-64 \
 
 The preview includes the recipe, build package names, selected files, environment,
 platform, base, tags, environment defaults, and destination. Successful builds
-return these fields in JSON: `environment`, `workspace`, `prefix`, `platform`,
-`oci_platform`, `tags`, `output`, `load`, `push`, `env_vars`, `cuda`, `digest`,
-and `image_id`. Build logs go to stderr.
+return these fields in JSON: `environment`, `environments`, `task`, `workspace`,
+`prefix`, `platform`, `oci_platform`, `tags`, `output`, `load`, `push`, `env_vars`,
+`cuda`, `digest`, and `image_id`. Build logs go to stderr.
 
 Project files follow the existing [archive selection rules](../features/archives.md).
 Git workspaces include tracked files, plus the manifest and lockfile when
@@ -342,5 +382,5 @@ Ensure the selected files include the application modules used by the runtime
 command.
 
 Python path, Git, and URL dependencies, editable installs, and local conda
-channels are rejected. Container configuration schemas, multi-architecture
-image indexes, and task-oriented entrypoints are not supported.
+channels are rejected. Container configuration schemas and multi-architecture
+image indexes are not supported.

@@ -20,13 +20,13 @@ def execute_image(args: argparse.Namespace, *, console: Console | None = None) -
     command = tuple(args.cmd)
     if command and command[0] == "--":
         command = command[1:]
-    if not command:
+    if not args.task and not (args.environment and command):
         raise CondaWorkspacesError(
-            "No image command specified.",
+            "Provide --task, or an environment and a command.",
             hints=[
                 (
-                    "Usage: conda workspace image -e ENV --platform PLATFORM "
-                    "-t IMAGE --load -- COMMAND [ARGS...]"
+                    "Usage: conda workspace image --platform PLATFORM -t IMAGE "
+                    "--load (--task TASK | -e ENV -- COMMAND [ARGS...])"
                 )
             ],
         )
@@ -38,6 +38,7 @@ def execute_image(args: argparse.Namespace, *, console: Console | None = None) -
         environment=args.environment,
         platform=args.platform,
         command=command,
+        task=args.task,
         tags=tuple(args.tag or ()),
         output=args.output,
         load=args.load,

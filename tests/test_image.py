@@ -1204,3 +1204,393 @@ def test_image_never_overwrites_an_existing_output(
     assert [call[2] for call in calls] == (
         ["create", "build", "rm"] if created_during_build else []
     )
+
+
+@pytest.fixture
+def task_image(
+    image_workspace: Callable[..., tuple[WorkspaceConfig, WorkspaceContext]],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> Callable[..., WorkspaceImage]:
+    """Prepare an image for a task, with a user task file and a macOS host."""
+    monkeypatch.setattr(conda_context, "_subdir", "osx-arm64")
+    user_tasks = tmp_path / "config" / "conda" / "tasks.toml"
+    user_tasks.parent.mkdir(parents=True)
+    user_tasks.write_text('[tasks]\npersonal = "true"\n', encoding="utf-8")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+
+    def prepare(
+        tasks: str,
+        *,
+        task: str = "check",
+        environment: str | None = None,
+        command: tuple[str, ...] = (),
+    ) -> WorkspaceImage:
+        config, ctx = image_workspace(
+            manifest_extra=(
+                "[feature.old.system-requirements]\ncuda = '12.9'\n"
+                "[feature.new.system-requirements]\ncuda = '12.10'\n"
+                "[environments]\none = []\ntwo = []\n"
+                f"old = ['old']\nnew = ['new']\n{tasks}"
+            )
+        )
+        lock = ctx.root / "conda.lock"
+        data = json.loads(lock.read_text(encoding="utf-8"))
+        for name in config.environments:
+            data["environments"][name] = data["environments"]["default"]
+        lock.write_text(json.dumps(data), encoding="utf-8")
+        return WorkspaceImage.prepare(
+            config,
+            ctx,
+            environment=environment,
+            platform="linux-64",
+            command=command,
+            task=task,
+            output=tmp_path / "result.oci.tar",
+        )
+
+    return prepare
+
+
+@pytest.mark.parametrize(
+    ("tasks", "environment", "expected"),
+    [
+        ('[tasks]\ncheck = "true"', None, ["default"]),
+        ('[tasks.check]\ncmd = "true"\ndefault-environment = "one"', None, ["one"]),
+        ('[tasks.check]\ncmd = "true"\ndefault-environment = "one"', "two", ["two"]),
+        (
+            (
+                '[tasks]\nprepare = "true"\n[tasks.check]\ncmd = "true"\n'
+                'depends-on = [{ task = "prepare", environment = "one" }]'
+            ),
+            "two",
+            ["two", "one"],
+        ),
+        (
+            (
+                '[tasks.prepare]\ncmd = "true"\ndefault-environment = "two"\n'
+                '[tasks.check]\ncmd = "true"\ndepends-on = ["prepare"]'
+            ),
+            None,
+            ["default", "two"],
+        ),
+        (
+            (
+                '[tasks.prepare]\ncmd = "true"\ndefault-environment = "two"\n'
+                '[tasks.check]\ncmd = "true"\ndepends-on = ["prepare"]'
+            ),
+            "one",
+            ["one"],
+        ),
+        (
+            (
+                '[tasks]\ncheck = "true"\n[target.linux-64.tasks.check]\ncmd = "true"\n'
+                'default-environment = "one"\n[target.osx-arm64.tasks.check]\n'
+                'cmd = "true"\ndefault-environment = "two"'
+            ),
+            None,
+            ["one"],
+        ),
+        (
+            (
+                '[tasks.prepare]\ncmd = "true"\ndefault-environment = "two"\n'
+                '[tasks.check]\ndepends-on = ["prepare"]'
+            ),
+            None,
+            ["two"],
+        ),
+        (
+            (
+                '[tasks]\nprepare = "true"\n[tasks.check]\ndepends-on = ["prepare"]\n'
+                'default-environment = "two"'
+            ),
+            None,
+            ["two"],
+        ),
+    ],
+    ids=[
+        "default",
+        "task-default",
+        "override",
+        "dependency",
+        "dependency-default",
+        "override-dependency-default",
+        "image-platform",
+        "alias",
+        "alias-default",
+    ],
+)
+def test_image_installs_the_environments_a_task_needs(
+    task_image: Callable[..., WorkspaceImage],
+    tasks: str,
+    environment: str | None,
+    expected: list[str],
+) -> None:
+    image = task_image(tasks, environment=environment)
+    installs = [
+        json.loads(line.split(" ", 2 if "--network" in line else 1)[-1])
+        for line in image.recipe().splitlines()
+        if line.startswith("RUN ") and '"install", "--frozen"' in line
+    ]
+    prefixes = {name: f"/workspaces/image-test/.conda/envs/{name}" for name in expected}
+
+    assert [
+        (command[command.index("--environment") + 1], command[-2 if last else -1])
+        for command in installs
+        for last in [command[-1] == "--download-only"]
+    ] == [item for item in prefixes.items() for _ in range(2)]
+    for prefix in prefixes.values():
+        assert f'COPY --from=build ["{prefix}", "{prefix}"]' in image.recipe()
+        assert f'RUN ["chmod", "-R", "a+rX", "{prefix}"]' in image.recipe()
+    preview = image.preview()
+    assert preview["task"] == "check"
+    assert preview["environment"] == expected[0]
+    assert preview["environments"] == prefixes
+
+
+@pytest.mark.parametrize("environment", [None, "one"], ids=["default", "override"])
+def test_image_starts_with_a_task(
+    task_image: Callable[..., WorkspaceImage], environment: str | None
+) -> None:
+    image = task_image(
+        '[tasks]\nprepare = "true"\n[tasks.check]\ncmd = "true"\n'
+        'depends-on = [{ task = "prepare", environment = "two" }]',
+        environment=environment,
+    )
+    final = image.recipe().rsplit("\nFROM ", 1)[1].splitlines()
+    override = ["-e", environment] if environment else []
+
+    assert (
+        "ENTRYPOINT "
+        + json.dumps(
+            [
+                "/opt/conda/bin/conda",
+                "task",
+                "--file",
+                "/workspaces/image-test/conda.toml",
+                "run",
+                *override,
+                "--",
+                "check",
+            ]
+        )
+        in final
+    )
+    assert "CMD []" in final
+    assert 'COPY --from=build ["/opt/conda", "/opt/conda"]' in final
+    sources = image.recipe().split(" AS sources\n", 1)[1].split("\nFROM ", 1)[0]
+    # Commands such as "conda workspace init" create private manifests.
+    assert 'RUN ["chmod", "a+r", "/workspaces/image-test/conda.toml"]' in sources
+    assert '"/workspaces/image-test", "/opt/conda"]' in sources
+    # Another environment's programs must not stand in for missing ones.
+    assert not [line for line in final if line.startswith("ENV PATH")]
+
+
+@pytest.mark.parametrize(
+    ("tasks", "options", "error"),
+    [
+        ('[tasks]\nother = "true"', {}, "'check'"),
+        ("", {"task": "personal"}, "'personal' not found"),
+        (
+            '[tasks.check]\ncmd = "true"\ndepends-on = ["personal"]',
+            {},
+            "'personal' not found",
+        ),
+        (
+            '[target.osx-arm64.tasks]\ncheck = "true"',
+            {},
+            "not available on linux-64",
+        ),
+        ('[tasks.check]\ncmd = "true"\ncwd = "../other"', {}, "outside the workspace"),
+        ('[tasks.check]\ncmd = "true"\ncwd = "/tmp"', {}, "outside the workspace"),
+        (
+            '[tasks.check]\ncmd = "true"\ncwd = "../workspace"',
+            {},
+            "outside the workspace",
+        ),
+        ('[tasks]\ncheck = "true"', {"command": ("app",)}, "either --task or"),
+        ('[tasks]\ncheck = "true"', {"environment": "missing"}, "'missing'"),
+        (
+            (
+                '[tasks]\nprepare = "true"\n[tasks.check]\ncmd = "true"\n'
+                'depends-on = [{ task = "prepare", environment = "new" }]\n'
+                '[feature.new.dependencies]\npython = "*"'
+            ),
+            {},
+            "does not satisfy manifest",
+        ),
+        (
+            (
+                '[tasks]\nprepare = "true"\n[tasks.check]\ncmd = "true"\n'
+                'depends-on = [{ task = "prepare", environment = "new" }]\n'
+                '[feature.new.activation]\nscripts = ["missing.sh"]'
+            ),
+            {},
+            "activation scripts must be regular files",
+        ),
+    ],
+    ids=[
+        "unknown",
+        "user-task",
+        "user-dependency",
+        "other-platform",
+        "parent-directory",
+        "absolute-directory",
+        "checkout-directory",
+        "command",
+        "unknown-environment",
+        "dependency-not-locked",
+        "dependency-script-missing",
+    ],
+)
+def test_image_rejects_tasks_that_cannot_run_in_it(
+    task_image: Callable[..., WorkspaceImage],
+    tasks: str,
+    options: dict[str, object],
+    error: str,
+) -> None:
+    with pytest.raises(CondaWorkspacesError, match=error):
+        task_image(tasks, **options)
+
+
+def test_image_builds_each_environment_for_its_own_cuda(
+    task_image: Callable[..., WorkspaceImage],
+) -> None:
+    image = task_image(
+        '[tasks]\nprepare = "true"\ntrain = "true"\n'
+        '[tasks.check]\ncmd = "true"\ndepends-on = ['
+        '{ task = "prepare", environment = "new" },'
+        '{ task = "train", environment = "old" }]'
+    )
+    build, final = image.recipe().split(" AS build\n", 1)[1].split("\nFROM ", 1)
+    steps = [
+        line if line.startswith("ENV") else json.loads(line.split(" ", 1)[1])[10]
+        for line in build.splitlines()
+        if "CUDA" in line or "--download-only" in line
+    ]
+
+    assert steps == [
+        'ENV CONDA_OVERRIDE_CUDA=""',
+        "default",
+        'ENV CONDA_OVERRIDE_CUDA="12.10"',
+        "new",
+        'ENV CONDA_OVERRIDE_CUDA="12.9"',
+        "old",
+    ]
+    assert 'ENV NVIDIA_REQUIRE_CUDA="cuda>=12.10"' in final
+    assert image.preview()["cuda"] == "12.10"
+
+
+def test_image_build_sends_only_python_files_of_the_plugin(
+    task_image: Callable[..., WorkspaceImage],
+    record_image_builder: Callable[..., list[list[str]]],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    plugin = tmp_path / "plugin"
+    (plugin / "cli").mkdir(parents=True)
+    for name in ("image.py", ".env", "notes.txt", "cli/main.py", "cli/main.pyc"):
+        (plugin / name).touch()
+    monkeypatch.setattr(WorkspaceImage, "build_packages", lambda _: {"plugin": plugin})
+    sent: list[str] = []
+
+    def inspect_build(args: list[str]) -> None:
+        tools = Path(args[-1]) / "tools"
+        sent.extend(
+            path.relative_to(tools).as_posix()
+            for path in sorted(tools.rglob("*"))
+            if path.is_file()
+        )
+
+    record_image_builder(on_build=inspect_build)
+    task_image('[tasks]\ncheck = "true"').build()
+
+    assert sent == ["plugin/cli/main.py", "plugin/image.py"]
+
+
+def test_image_installs_activation_scripts_of_every_environment(
+    task_image: Callable[..., WorkspaceImage],
+) -> None:
+    image = task_image(
+        '[tasks]\nprepare = "true"\n[tasks.check]\ncmd = "true"\n'
+        'depends-on = [{ task = "prepare", environment = "new" }]\n'
+        '[feature.new.activation]\nscripts = ["app.py"]'
+    )
+
+    assert image.install_inputs == ["app.py", "conda.lock", "conda.toml"]
+
+
+@pytest.mark.parametrize(
+    ("workspace", "options", "expected"),
+    [
+        (
+            (
+                'platforms = ["linux-64", "osx-arm64"]\n'
+                '[feature.mac]\nplatforms = ["osx-arm64"]\n'
+                '[environments]\ndefault = ["mac"]\nworker = []\n'
+                '[tasks.check]\ncmd = "true"\ndefault-environment = "worker"'
+            ),
+            {},
+            "worker",
+        ),
+        (
+            (
+                'platforms = ["osx-arm64"]\n[feature.linux]\nplatforms = ["linux-64"]\n'
+                "[environments]\n"
+                'worker = { features = ["linux"], no-default-feature = true }\n'
+                '[tasks]\ncheck = "true"'
+            ),
+            {"environment": "worker"},
+            "worker",
+        ),
+        (
+            (
+                'platforms = ["linux-64", { name = "gpu", platform = "linux-64" }]\n'
+                '[environments]\nworker = []\n[tasks]\ncheck = "true"'
+            ),
+            {"platform": "gpu"},
+            "default",
+        ),
+        (
+            (
+                'platforms = [{ name = "gpu", platform = "linux-64" }]\n'
+                '[environments]\nworker = []\n[tasks]\ncheck = "true"\n'
+                '[target.gpu.tasks.check]\ncmd = "true"\n'
+                'default-environment = "worker"'
+            ),
+            {},
+            "worker",
+        ),
+    ],
+    ids=["default-not-on-linux", "workspace-not-on-linux", "named", "only-named"],
+)
+def test_image_selects_the_environment_for_its_platform(
+    tmp_path: Path, workspace: str, options: dict[str, str], expected: str
+) -> None:
+    config = image_config(tmp_path, workspace)
+
+    assert WorkspaceImage.select_environments(
+        config, "check", **{"environment": None, "platform": "linux-64", **options}
+    ) == [expected]
+
+
+def test_image_rejects_a_platform_that_the_task_cannot_be_run_for(
+    tmp_path: Path,
+) -> None:
+    config = image_config(
+        tmp_path,
+        'platforms = ["linux-64", { name = "gpu", platform = "linux-64" }]\n'
+        '[tasks]\ncheck = "cpu"\n[target.gpu.tasks]\ncheck = "gpu"',
+    )
+
+    with pytest.raises(CondaWorkspacesError, match="'gpu' and 'linux-64'"):
+        WorkspaceImage.select_environments(config, "check", None, "gpu")
+
+
+def image_config(root: Path, workspace: str) -> WorkspaceConfig:
+    manifest = root / "conda.toml"
+    manifest.write_text(
+        f'[workspace]\nname = "image-test"\nchannels = []\n{workspace}',
+        encoding="utf-8",
+    )
+    return detect_and_parse(manifest)[1]

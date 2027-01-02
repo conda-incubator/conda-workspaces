@@ -319,10 +319,14 @@ a platform-specific dependency table. It does not declare platform support.
 
 ### Workspace images
 
-`conda workspace image` builds one selected Linux environment and its project
-files using Docker Buildx. It requires `-e/--environment`, `--platform`, a
-startup command after `--`, and one of `--load`, `--push`, or `-o/--output`.
-Loading and pushing also require `-t/--tag`. Tags may be repeated.
+`conda workspace image` uses Docker Buildx to build a Linux image with your project
+files and the environment they run in. It requires `--platform`, one of `--load`,
+`--push`, or `-o/--output`, and something to start: either `-e/--environment` with a
+command after `--`, or `--task` with a task from the manifest. Loading and pushing
+also require `-t/--tag`. Tags may be repeated.
+
+An image with `--task` contains every environment that the task and its
+dependencies use. `-e` then works as it does for `conda task run`.
 
 Applications can run from copied project files. Python path, Git, and URL
 dependencies and editable installs are unsupported. Version-based PyPI
@@ -333,7 +337,7 @@ builder. `--env-var NAME=VALUE` sets a default environment variable for running
 containers and may be repeated. The image stores the values, so don't use it for
 secrets. Images for CUDA use the `cuda` version from the manifest, so the machine
 that builds them only needs a GPU if a package uses it during installation. `--dry-run` previews the recipe and inputs without
-invoking Docker. `--json` returns the environment, conda and OCI platforms, tags,
+invoking Docker. `--json` returns the environments, task, conda and OCI platforms, tags,
 destination, environment defaults, CUDA version, and resulting image digests. See [Build a workspace image](../how-to/image.md)
 for the complete workflow and source restrictions.
 

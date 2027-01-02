@@ -1,0 +1,31 @@
+# Two environments and a task that uses both, to test images that start with a task.
+[workspace]
+name = "tasks"
+channels = ["conda-forge"]
+platforms = ["linux-64", "linux-aarch64"]
+
+[feature.tools.dependencies]
+jq = "*"
+
+[environments]
+tools = ["tools"]
+
+# Conda stores these in a file that only the installing user can read.
+[activation.env]
+GREETING = "hello"
+
+[tasks.prepare]
+cmd = "jq -n '\"prepared\"' > /tmp/prepared"
+inputs = ["conda.toml"]
+outputs = ["/tmp/prepared"]
+
+[tasks.start]
+args = ["message", { arg = "then", default = "true" }]
+cmd = [
+  "sh",
+  "-c",
+  'test "$GREETING $(cat /tmp/prepared)" = "hello \"prepared\"" && echo "$0" && eval "$1"',
+  "{{ message }}",
+  "{{ then }}",
+]
+depends-on = [{ task = "prepare", environment = "tools" }]
