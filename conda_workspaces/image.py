@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import posixpath
 import re
 import shutil
 import subprocess
@@ -42,7 +43,7 @@ from .lockfile import (
     load_lockfile_data,
     lockfile_path,
 )
-from .manifests import detect_and_parse_tasks
+from .manifests import find_parser
 from .models import ArchiveConfig, Environment, LockfileStatus
 from .paths import (
     atomic_binary_writer,
@@ -138,17 +139,7 @@ class ImageEnvironment:
         return self.resolved.system_requirement_version("cuda")
 
     def check_lock(self, loader: CondaLockLoader) -> None:
-        """Raise unless the lockfile has everything needed to install this."""
-        manifest, lock = self.config.manifest_path, loader.path
-        # The build checks system versions inside the image, not on this machine.
-        current = loader.check_targets(
-            self.config,
-            [(self.name, self.platform)],
-            match_budget_scope="target",
-            virtual_packages=False,
-        )
-        if current.status != LockfileStatus.UP_TO_DATE:
-            raise LockfileStaleError(manifest, lock, reason=current.reason)
+        """Raise if this needs local packages or another CUDA version."""
         subdir = self.config.platform_subdir(self.platform)
         specs = loader.explicit_package_specs_for(
             self.platform, self.name, package_platform=subdir
@@ -191,8 +182,8 @@ class ImageEnvironment:
             for spec in (*requirements, *optional):
                 if spec.name == "__cuda" and not spec.match(declared):
                     raise LockfileStaleError(
-                        manifest,
-                        lock,
+                        self.config.manifest_path,
+                        loader.path,
                         reason=f"{spec} does not match declared CUDA {cuda}",
                     )
 
@@ -325,6 +316,15 @@ class WorkspaceImage:
                 lock_bytes.decode("utf-8"),
             )
             loader = CondaLockLoader(lock, data=data)
+            # The build checks system versions inside the image, not on this machine.
+            current = loader.check_targets(
+                config,
+                [(target.name, target.platform) for target in environments],
+                match_budget_scope="target",
+                virtual_packages=False,
+            )
+            if current.status != LockfileStatus.UP_TO_DATE:
+                raise LockfileStaleError(manifest, lock, reason=current.reason)
             for target in environments:
                 target.check_lock(loader)
         except (ValueError, OSError) as exc:
@@ -402,37 +402,48 @@ class WorkspaceImage:
     ) -> list[str]:
         """Return the environments that *task* and its dependencies run in.
 
-        The first one is where *task* starts. ``conda task run`` has to come to the
-        same result in the image, so this uses the same rules.
+        If *task* runs in one itself, that is the first. ``conda task run`` has to
+        come to the same result in the image, so this uses the same rules.
         """
-        _, tasks, user_only = detect_and_parse_tasks(Path(config.manifest_path))
-        subdir = config.platform_subdir(config.resolve_platform_name(platform))
-        platform = resolve_environment(
-            config, environment or Environment.DEFAULT_NAME
-        ).resolve_platform_name(subdir)
+        manifest = Path(config.manifest_path)
+        declared = find_parser(manifest).parse_tasks(manifest)
+        subdir = config.platform_subdir(platform)
+        try:
+            runtime_platform = resolve_environment(
+                config, environment or Environment.DEFAULT_NAME
+            ).resolve_platform_name(subdir)
+        except CondaWorkspacesError:
+            runtime_platform = subdir
         tasks = {
-            name: candidate.resolve_for_platform(subdir, platform)
-            for name, candidate in tasks.items()
+            name: candidate.resolve_for_platform(subdir, runtime_platform)
+            for name, candidate in declared.items()
         }
         order = resolve_execution_order(task, tasks)
         check_tasks_available(order, tasks, subdir)
-        root = Path(config.root).resolve()
+        workspace = f"/workspaces/{config.name}"
         for name in order:
-            if name in user_only:
+            if platform != subdir and tasks[name] != declared[
+                name
+            ].resolve_for_platform(subdir, platform):
                 raise CondaWorkspacesError(
-                    f"Task '{name}' is not in the workspace manifest.",
-                    hints=["Images can't run tasks from your user task file."],
+                    f"Task '{name}' differs between '{platform}' and "
+                    f"'{runtime_platform}'. Both are {subdir}, so the image would "
+                    f"run the one for '{runtime_platform}'."
                 )
-            if not (root / (tasks[name].cwd or ".")).resolve().is_relative_to(root):
+            cwd = posixpath.normpath(posixpath.join(workspace, tasks[name].cwd or "."))
+            if not PurePosixPath(cwd).is_relative_to(workspace):
                 raise CondaWorkspacesError(
                     f"Task '{name}' runs in a directory outside the workspace, "
                     "which the image doesn't contain."
                 )
-        start = (
-            environment or tasks[task].default_environment or Environment.DEFAULT_NAME
-        )
         selected = select_task_environments(task, tasks, order, override=environment)
-        return list(dict.fromkeys([start, *selected.values()]))
+        start = environment or tasks[task].default_environment
+        if not start and any(
+            name not in selected and not tasks[name].is_alias for name in order
+        ):
+            start = Environment.DEFAULT_NAME
+        names = [start, *selected.values()] if start else selected.values()
+        return list(dict.fromkeys(names))
 
     @staticmethod
     def parse_env_vars(assignments: tuple[str, ...]) -> dict[str, str]:
@@ -554,8 +565,9 @@ class WorkspaceImage:
                 manifest,
                 "run",
                 *(["-e", self.task_environment] if self.task_environment else []),
-                self.task,
+                # Arguments of the container go to the task, even with a dash.
                 "--",
+                self.task,
             ]
         else:
             prepare = [
@@ -604,6 +616,12 @@ class WorkspaceImage:
                 ),
                 f'WORKDIR "{self.workspace}"',
                 "ADD " + json.dumps(["workspace.tar.gz", self.workspace + "/"]),
+                # Conda creates manifests that only their owner can read.
+                *(
+                    ["RUN " + json.dumps(["chmod", "a+r", manifest])]
+                    if self.task
+                    else []
+                ),
                 f"FROM {self.base_image} AS build",
                 "USER 0",
                 "COPY --from=bootstrap /opt/conda /opt/conda",
@@ -724,10 +742,16 @@ class WorkspaceImage:
             )
             (context / "Dockerfile").write_text(self.recipe(), encoding="utf-8")
             for name, source in self.build_packages().items():
+                # A source checkout can contain private files.
                 shutil.copytree(
                     source,
                     context / "tools" / name,
-                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+                    ignore=lambda folder, names: [
+                        name
+                        for name in names
+                        if name == "__pycache__"
+                        or not (name.endswith(".py") or Path(folder, name).is_dir())
+                    ],
                 )
             builder = self.builder or "conda-workspaces-" + uuid.uuid4().hex
             created = False

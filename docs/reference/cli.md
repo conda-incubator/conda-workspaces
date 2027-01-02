@@ -319,11 +319,11 @@ a platform-specific dependency table. It does not declare platform support.
 
 ### Workspace images
 
-`conda workspace image` builds one selected Linux environment and its project
-files using Docker Buildx. It requires `--platform`, one of `--load`, `--push`, or
-`-o/--output`, and something to start: either `-e/--environment` with a command
-after `--`, or `--task` with a task from the manifest. Loading and pushing also
-require `-t/--tag`. Tags may be repeated.
+`conda workspace image` uses Docker Buildx to build a Linux image with your project
+files and the environment they run in. It requires `--platform`, one of `--load`,
+`--push`, or `-o/--output`, and something to start: either `-e/--environment` with a
+command after `--`, or `--task` with a task from the manifest. Loading and pushing
+also require `-t/--tag`. Tags may be repeated.
 
 An image with `--task` contains every environment that the task and its
 dependencies use. `-e` then works as it does for `conda task run`.

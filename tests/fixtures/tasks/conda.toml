@@ -21,5 +21,11 @@ outputs = ["/tmp/prepared"]
 
 [tasks.start]
 args = ["message", { arg = "then", default = "true" }]
-cmd = ["sh", "-c", 'cat /tmp/prepared && echo "$0" && eval "$1"', "{{ message }}", "{{ then }}"]
+cmd = [
+  "sh",
+  "-c",
+  'test "$GREETING $(cat /tmp/prepared)" = "hello \"prepared\"" && echo "$0" && eval "$1"',
+  "{{ message }}",
+  "{{ then }}",
+]
 depends-on = [{ task = "prepare", environment = "tools" }]

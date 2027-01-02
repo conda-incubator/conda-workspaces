@@ -127,10 +127,11 @@ docker run --rm myapp:latest
 ```
 
 The container runs the task with `conda task run`, after the tasks it depends on.
-Arguments after the image name go to the task, even if they start with a dash:
+Arguments after the image name become the values of the task's `args`, in the same
+order. They can start with a dash. The task ignores any others:
 
 ```bash
-docker run --rm myapp:latest --verbose tests/unit
+docker run --rm myapp:latest tests/unit
 ```
 
 The image contains every environment that the task and its dependencies use. `-e`
@@ -149,7 +150,7 @@ Images that start with a task differ from other workspace images:
   `docker run --read-only`, add `--tmpfs /tmp`. The cache starts empty in each
   container.
 - Variables from the manifest, activation hooks and the task's `env` replace values
-  from `--env-var` and `docker run -e`.
+  from `--env-var` and `docker run -e`. Tasks with `clean-env` don't get those values.
 - They don't have a `workspace-entrypoint`. To run something else, use
   `docker run --entrypoint`.
 
@@ -165,8 +166,9 @@ conda workspace image -e runtime --platform linux-64 \
 ```
 
 Values are used literally, without shell expansion. They replace values that the
-manifest or an activation hook sets for the same variable. To change one for a
-single container, use `docker run -e`:
+manifest or an activation hook sets for the same variable, except in images that
+[start with a task](#start-with-a-task). To change one for a single container, use
+`docker run -e`:
 
 ```bash
 docker run --rm -e APP_MODE=debug myapp:latest
