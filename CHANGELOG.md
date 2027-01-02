@@ -46,6 +46,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 - Require conda-lockfiles 0.2.2.
 - Install the latest conda-workspaces release and its dependencies when building
   workspace images, instead of version 0.9.0.
+- Keep the installed environment when `conda workspace image --builder` runs again
+  after a change to other project files. It used to download and install all
+  packages again. (#185)
 - A task under `[target.<platform>.tasks]` now replaces the whole task on that
   platform, as in pixi. It used to change only the fields it set. Repeat the
   fields you want to keep. If `build` has `depends-on = ["clean"]`, replace
@@ -157,6 +160,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
   `docker run --user`. Installed scripts now keep the permissions of the original.
   Since 0.10.0, only the user who installed them could read them. Rebuild affected
   images.
+- Build workspace images if the workspace name or `envs-dir` contains square brackets.
+  The build failed because Docker reads them as a pattern.
 
 ## 0.14.1 — 2026-12-19
 

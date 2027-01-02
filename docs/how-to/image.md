@@ -176,7 +176,15 @@ conda workspace image -e runtime --platform linux-64 \
   --builder workspace-images -t myapp:latest --load -- python -m myapp
 ```
 
-An explicitly selected builder remains available after the command. OCI archive
+An explicitly selected builder remains available after the command. It keeps the
+installed environment and uses it again if only other project files change. The
+next build downloads and installs all packages if you select another environment or
+platform, or if one of these changes: the manifest, `conda.lock`, an activation
+script of the environment, the base image, or conda-workspaces itself. A temporary
+builder keeps nothing between commands. To clear the cache, run
+`docker buildx prune --builder workspace-images`.
+
+OCI archive
 exports require a supporting driver such as `docker-container`. See Docker's
 [OCI exporter documentation](https://docs.docker.com/build/exporters/oci-docker/).
 

@@ -7,6 +7,7 @@ on:
     paths:
       - ".github/workflows/tests.yml"
       - "conda_workspaces/**"
+      - "examples/container/**"
       - "pixi.lock"
       - "pyproject.toml"
       - "tests/**"
@@ -14,6 +15,7 @@ on:
     paths:
       - ".github/workflows/tests.yml"
       - "conda_workspaces/**"
+      - "examples/container/**"
       - "pixi.lock"
       - "pyproject.toml"
       - "tests/**"
@@ -75,3 +77,32 @@ jobs:
           files: coverage.xml
           fail_ci_if_error: ${{ github.event_name != 'pull_request' }}
           token: ${{ secrets.CODECOV_TOKEN }}
+
+  image:
+    name: Workspace image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: prefix-dev/setup-pixi@d1af373bdf6d2a003fc7eb787cdc422fc85ab0aa # v0.11.4
+        with:
+          environments: dev
+      - name: Build and run the example, then change its source and repeat
+        working-directory: examples/container
+        run: |
+          docker buildx create --name ci --driver docker-container
+          pixi run -e dev python -m conda workspace image -e runtime --platform linux-64 \
+            --builder ci -t first --load -- python -m workspace_container_example
+          docker run --rm --network none first |
+            jq -e '.message == "Hello from the locked workspace" and .hook == "activated at \(.prefix)"'
+
+          perl -pi -e 's/"message"/"greeting"/' workspace_container_example.py
+          pixi run -e dev python -m conda workspace image -e runtime --platform linux-64 \
+            --builder ci -t second --load -- python -m workspace_container_example
+          docker run --rm --network none second |
+            jq -e '.greeting == "Hello from the locked workspace"'
+
+          # The second build must not install the packages again.
+          history=.conda/envs/runtime/conda-meta/history
+          installed=$(docker run --rm first stat -c %Y $history)
+          kept=$(docker run --rm second stat -c %Y $history)
+          test "$installed" = "$kept"
