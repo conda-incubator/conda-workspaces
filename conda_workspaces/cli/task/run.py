@@ -364,7 +364,11 @@ def execute_run(args: argparse.Namespace, *, console: Console | None = None) -> 
                 clean_env=clean_env,
             )
         except OSError as exc:
-            raise CondaWorkspacesError(f"Cannot start task '{name}': {exc}") from exc
+            message = f"Cannot start task '{name}': {exc}"
+            if not exc.filename:  # Windows doesn't say which one is missing.
+                program = isinstance(cmd, list) and cwd.is_dir()
+                message += f": '{cmd[0] if program else cwd}'"
+            raise CondaWorkspacesError(message) from exc
 
         if exit_code != 0:
             if has_deps and not quiet:

@@ -682,9 +682,18 @@ def test_execute_run_failure_with_deps(tmp_path, capsys, fake_shell, failing, ex
     ],
     ids=["program", "directory"],
 )
-def test_execute_run_names_what_it_cannot_start(tmp_path, task, error):
+@pytest.mark.parametrize("windows", [False, True], ids=["native", "windows"])
+def test_execute_run_names_what_it_cannot_start(
+    tmp_path, monkeypatch, task, error, windows
+):
     task_file = tmp_path / "conda.toml"
     task_file.write_text(f"[tasks.check]\n{task}\n")
+
+    def fail_without_file_name(*args, **kwargs):
+        raise FileNotFoundError(2, "The system cannot find the file specified")
+
+    if windows:
+        monkeypatch.setattr(run_mod.SubprocessShell, "run", fail_without_file_name)
 
     with pytest.raises(CondaWorkspacesError, match=f"'check': .*{error}"):
         execute_run(_run_args(task_file, task_name="check"))
