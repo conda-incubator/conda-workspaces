@@ -44,6 +44,7 @@ def execute_image(args: argparse.Namespace, *, console: Console | None = None) -
         push=args.push,
         base_image=args.base_image,
         builder=args.builder,
+        env_vars=tuple(args.env_var or ()),
     )
     dry_run = bool(args.dry_run)
     result = image.preview() if dry_run else image.build()

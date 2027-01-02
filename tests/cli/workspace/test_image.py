@@ -156,6 +156,10 @@ def test_image_dispatch_preserves_metadata_and_dry_run(
             "example/base:latest",
             "--builder",
             "existing-builder",
+            "--env-var",
+            "APP_MODE=production",
+            "--env-var",
+            "EMPTY=",
             *destination,
             *options,
             "--",
@@ -181,6 +185,7 @@ def test_image_dispatch_preserves_metadata_and_dry_run(
         **expected_destination,
         "base_image": "example/base:latest",
         "builder": "existing-builder",
+        "env_vars": ("APP_MODE=production", "EMPTY="),
     }
     captured = capsys.readouterr()
     assert captured.err == ("" if dry_run else "BuildKit progress\n")
@@ -198,6 +203,15 @@ def test_image_dispatch_preserves_metadata_and_dry_run(
         if dry_run:
             assert 'CMD ["python", "-m", "myapp"]' in captured.out
             assert "src/[app].py" in captured.out
+
+
+@pytest.mark.parametrize("option", ["-e", "--environment", "--env"])
+def test_image_parser_accepts_environment_spellings(option: str) -> None:
+    """``--env`` worked as an abbreviation before ``--env-var`` existed."""
+    args = generate_workspace_parser().parse_args(
+        ["image", option, "runtime", "--platform", "linux-64", "--load", "--", "app"]
+    )
+    assert args.environment == "runtime"
 
 
 @pytest.mark.parametrize("command", [[], ["--"]], ids=["omitted", "separator-only"])

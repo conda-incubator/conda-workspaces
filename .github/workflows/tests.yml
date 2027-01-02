@@ -86,7 +86,7 @@ jobs:
       - uses: prefix-dev/setup-pixi@d1af373bdf6d2a003fc7eb787cdc422fc85ab0aa # v0.11.4
         with:
           environments: dev
-      - name: Build and run the example, then change its source and repeat
+      - name: Build and run the example, then change it and repeat
         working-directory: examples/container
         run: |
           docker buildx create --name ci --driver docker-container
@@ -97,9 +97,13 @@ jobs:
 
           perl -pi -e 's/"message"/"greeting"/' workspace_container_example.py
           pixi run -e dev python -m conda workspace image -e runtime --platform linux-64 \
+            --env-var "WORKSPACE_MESSAGE=\$HOME \"quoted\" \\ default" \
             --builder ci -t second --load -- python -m workspace_container_example
           docker run --rm --network none second |
-            jq -e '.greeting == "Hello from the locked workspace"'
+            jq -e '.greeting == "$HOME \"quoted\" \\ default"'
+          docker run --rm -e "WORKSPACE_MESSAGE=From docker run" second |
+            jq -e '.greeting == "From docker run"'
+          docker run --rm -e WORKSPACE_MESSAGE= second | jq -e '.greeting == ""'
 
           # The second build must not install the packages again.
           history=.conda/envs/runtime/conda-meta/history

@@ -32,6 +32,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
   run `conda workspace lock` after upgrading. (#244)
 - Support environment markers on PyPI dependencies, including `env-markers` in
   `[pypi-dependencies]` tables.
+- Set default environment variables for containers with
+  `conda workspace image --env-var NAME=VALUE`. They take precedence over values
+  from the manifest and activation hooks, and `docker run -e` can override them.
+  (#186)
 
 ### Changed
 
@@ -49,6 +53,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 - Keep the installed environment when `conda workspace image --builder` runs again
   after a change to other project files. It used to download and install all
   packages again. (#185)
+- `conda workspace image` no longer accepts `--e` and `--en` as short forms of
+  `--environment`. Use `-e`. (#186)
 - A task under `[target.<platform>.tasks]` now replaces the whole task on that
   platform, as in pixi. It used to change only the fields it set. Repeat the
   fields you want to keep. If `build` has `depends-on = ["clean"]`, replace

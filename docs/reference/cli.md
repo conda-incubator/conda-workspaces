@@ -328,9 +328,11 @@ dependencies and editable installs are unsupported. Version-based PyPI
 dependencies use the existing conda-pypi integration.
 
 `--base-image` selects the Linux base. `--builder` reuses an existing Buildx
-builder. `--dry-run` previews the recipe and inputs without invoking Docker.
+builder. `--env-var NAME=VALUE` sets a default environment variable for running
+containers and may be repeated. The image stores the values, so don't use it for
+secrets. `--dry-run` previews the recipe and inputs without invoking Docker.
 `--json` returns the environment, conda and OCI platforms, tags, destination,
-and resulting image digests. See [Build a workspace image](../how-to/image.md)
+environment defaults, and resulting image digests. See [Build a workspace image](../how-to/image.md)
 for the complete workflow and source restrictions.
 
 ### Workspace launchers

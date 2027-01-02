@@ -112,6 +112,35 @@ Named workspace directories can coexist, each keeping its own manifest,
 environment, and activation wrapper. Their task and dependency graphs remain
 separate.
 
+## Set environment defaults
+
+Use `--env-var` to set variables for running containers without changing the
+manifest. Repeat it for more variables:
+
+```bash
+conda workspace image -e runtime --platform linux-64 \
+  --env-var APP_MODE=production --env-var LOG_LEVEL=info \
+  -t myapp:latest --load -- python -m myapp
+```
+
+Values are used literally, without shell expansion. They replace values that the
+manifest or an activation hook sets for the same variable. To change one for a
+single container, use `docker run -e`:
+
+```bash
+docker run --rm -e APP_MODE=debug myapp:latest
+```
+
+You can also pass variables that have no default in the image. If the manifest or a
+hook sets the same variable, it replaces the value you passed.
+
+Activation hooks can read these variables, but package installation doesn't see
+them. You can't set `PATH`, `CONDARC`, names that start with `CONDA_` or `BASH_`, or
+other variables that conda or bash controls, such as `PWD`.
+
+Anyone with the image can read these values, so don't use `--env-var` for
+passwords or tokens. Pass those when you start the container.
+
 ## Extend the image
 
 Use the generated image in `FROM` to add files and build steps:
@@ -135,8 +164,8 @@ For a multistage build using `COPY --from`, preserve the installed prefix's
 absolute path and use a compatible Linux base. Copying `/workspaces/<name>` to
 the same location includes the environment, project files, and its activation
 wrapper at `/workspaces/<name>/.conda/bin/workspace-entrypoint`. Copying files
-does not carry image configuration such as `PATH`, `ENTRYPOINT`, `CMD`, or
-`WORKDIR`. Set those in the final stage as needed.
+does not carry image configuration such as `PATH`, `ENTRYPOINT`, `CMD`,
+`WORKDIR`, or `--env-var` defaults. Set those in the final stage as needed.
 
 ## Export or publish
 
@@ -196,10 +225,10 @@ conda workspace image -e runtime --platform linux-64 \
 ```
 
 The preview includes the recipe, build package names, selected files, environment,
-platform, base, tags, and destination. Successful builds return these artifact
-identifiers in JSON: `environment`, `workspace`, `prefix`, `platform`,
-`oci_platform`, `tags`, `output`,
-`load`, `push`, `digest`, and `image_id`. Build logs go to stderr.
+platform, base, tags, environment defaults, and destination. Successful builds
+return these fields in JSON: `environment`, `workspace`, `prefix`, `platform`,
+`oci_platform`, `tags`, `output`, `load`, `push`, `env_vars`, `digest`, and
+`image_id`. Build logs go to stderr.
 
 Project files follow the existing [archive selection rules](../features/archives.md).
 Git workspaces include tracked files, plus the manifest and lockfile when

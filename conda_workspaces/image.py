@@ -53,6 +53,15 @@ DEFAULT_BASE_IMAGE: Final = "debian:bookworm-slim"
 BOOTSTRAP_IMAGE: Final = "quay.io/condaforge/miniforge3:26.7.2-0"
 BUILD_TOOLS: Final = ("conda>=26.10", "conda-workspaces")
 OCI_PLATFORMS: Final = {"linux-64": "linux/amd64", "linux-aarch64": "linux/arm64"}
+# The entrypoint runs in bash, which changes most of these. Conda reads the others.
+RESERVED_VARIABLES: Final = frozenset(
+    """
+    _ BASH BASHOPTS BASHPID COMP_WORDBREAKS CONDARC EPOCHREALTIME EPOCHSECONDS EUID
+    HISTCMD IFS LINENO OLDPWD OPTERR OPTIND PATH PPID PS1 PS2 PS4 PWD RANDOM SECONDS
+    SHELLOPTS SHLVL SRANDOM UID
+    """.split()
+)
+RESERVED_PREFIXES: Final = ("BASH_", "CONDA_", "_CONDA_", "_CE_")
 
 
 @dataclass
@@ -79,6 +88,7 @@ class WorkspaceImage:
     workspace: str
     prefix: str
     install_inputs: list[str]
+    env_vars: dict[str, str]
 
     @classmethod
     def prepare(
@@ -95,6 +105,7 @@ class WorkspaceImage:
         push: bool = False,
         base_image: str = DEFAULT_BASE_IMAGE,
         builder: str | None = None,
+        env_vars: tuple[str, ...] = (),
     ) -> WorkspaceImage:
         """Validate the lock, source selection, target, and output without building."""
         if not command or any("\0" in arg for arg in command):
@@ -114,6 +125,7 @@ class WorkspaceImage:
             r"[A-Za-z0-9][A-Za-z0-9_.-]*", builder
         ):
             raise CondaWorkspacesError("Invalid Buildx builder name.")
+        defaults = cls.parse_env_vars(env_vars)
         if (
             not config.name
             or not is_path_segment(config.name)
@@ -272,7 +284,31 @@ class WorkspaceImage:
             workspace,
             prefix,
             sorted(path.relative_to(root).as_posix() for path in required),
+            defaults,
         )
+
+    @staticmethod
+    def parse_env_vars(assignments: tuple[str, ...]) -> dict[str, str]:
+        """Parse ``NAME=VALUE`` runtime defaults, keeping the last value of a name.
+
+        Errors leave out values, which could be secrets passed by mistake.
+        """
+        env_vars = {}
+        for assignment in assignments:
+            name, separator, value = assignment.partition("=")
+            if not separator or not re.fullmatch("[A-Za-z_][A-Za-z0-9_]*", name):
+                raise CondaWorkspacesError("--env-var requires NAME=VALUE.")
+            if any(char in value for char in "\0\r\n"):
+                raise CondaWorkspacesError(
+                    f"The --env-var value of {name} cannot contain line breaks "
+                    "or null characters."
+                )
+            if name in RESERVED_VARIABLES or name.startswith(RESERVED_PREFIXES):
+                raise CondaWorkspacesError(
+                    f"--env-var cannot set {name}. Conda or bash controls it."
+                )
+            env_vars[name] = value
+        return env_vars
 
     @property
     def entrypoint(self) -> str:
@@ -370,6 +406,7 @@ class WorkspaceImage:
                         "conda_workspaces.image_entrypoint",
                         self.prefix,
                         "/build/entrypoint.sh",
+                        *self.env_vars,
                     ]
                 ),
                 f"FROM {self.base_image}",
@@ -380,6 +417,11 @@ class WorkspaceImage:
                     + json.dumps(["/build/entrypoint.sh", self.entrypoint])
                 ),
                 f'ENV PATH="{runtime_path}:$PATH"',
+                *(
+                    f'ENV {name}="{escaped}"'
+                    for name, value in self.env_vars.items()
+                    for escaped in [re.sub(r'([\\$"])', r"\\\1", value)]
+                ),
                 f'WORKDIR "{self.workspace}"',
                 "ENTRYPOINT " + json.dumps([self.entrypoint]),
                 "CMD " + json.dumps(list(self.command)),
@@ -400,6 +442,7 @@ class WorkspaceImage:
             "output": str(self.output) if self.output is not None else None,
             "load": self.load,
             "push": self.push,
+            "env_vars": self.env_vars,
         }
 
     def preview(self) -> dict[str, object]:

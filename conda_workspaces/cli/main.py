@@ -816,6 +816,7 @@ def configure_workspace_parser(parser: argparse.ArgumentParser) -> None:
     image_parser.add_argument(
         "-e",
         "--environment",
+        "--env",  # An abbreviation that --env-var would make ambiguous
         required=True,
         help="Workspace environment to include in the image.",
     )
@@ -857,6 +858,16 @@ def configure_workspace_parser(parser: argparse.ArgumentParser) -> None:
         "--builder",
         default=None,
         help="Existing Docker Buildx builder to use.",
+    )
+    image_parser.add_argument(
+        "--env-var",
+        action="append",
+        default=None,
+        metavar="NAME=VALUE",
+        help=(
+            "Default environment variable for running containers (repeatable)."
+            " Stored in the image, so don't use it for secrets."
+        ),
     )
     image_parser.add_argument(
         "cmd",
