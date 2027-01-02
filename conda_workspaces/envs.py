@@ -41,7 +41,6 @@ from .paths import (
     atomic_binary_writer,
     has_absolute_path_syntax,
     output_paths_collide,
-    read_regular_file_bytes,
     read_regular_file_bytes_with_generation,
     regular_file_generation,
     validate_directory_output,
@@ -235,7 +234,7 @@ def _apply_activation_scripts(prefix: Path, scripts: list[str]) -> None:
         _validate_prefix_metadata_path(prefix, dest, directory=False)
         destination_generation = regular_file_generation(dest)
         try:
-            content = read_regular_file_bytes(
+            content, generation = read_regular_file_bytes_with_generation(
                 src,
                 maximum_bytes=MAX_ACTIVATION_METADATA_BYTES,
                 label="activation script",
@@ -247,11 +246,11 @@ def _apply_activation_scripts(prefix: Path, scripts: list[str]) -> None:
         with atomic_binary_writer(
             dest,
             expected_generation=destination_generation,
+            # Whoever can read the original can read the copy, for example in a
+            # container that runs as another user. Only the owner can change it.
+            mode=0o600 | generation[2] & 0o755,
         ) as stream:
             stream.write(content)
-            # The writer makes new files private. Containers often run as another user.
-            if hasattr(os, "fchmod"):
-                os.fchmod(stream.fileno(), src.lstat().st_mode & 0o777)
         log.info(
             "Copied activation script: %s -> %s",
             escape_for_console(src),

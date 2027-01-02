@@ -44,9 +44,9 @@ class SubprocessShell:
                 exit_code = self._run_in_env(cmd, run_env, cwd, conda_prefix)
             else:
                 exit_code = self._run_direct(cmd, run_env, cwd)
-        # A task can exit successfully after a stop signal. Report the signal, so
-        # that the tasks depending on it don't start.
-        return -received[0] if received else exit_code
+        # A task can exit successfully after a stop signal. Report the signal then,
+        # so that the tasks depending on it don't start.
+        return -received[0] if received and not exit_code else exit_code
 
     @contextmanager
     def forward_stop_signal(self) -> Generator[list[int]]:
@@ -56,8 +56,8 @@ class SubprocessShell:
         container as soon as it exits. Pass SIGTERM on to all other processes and
         wait for them to finish. Yields the list of received signals.
 
-        SIGINT keeps its default behavior. Terminals already send it to every
-        process, and shells start background processes that ignore it.
+        SIGINT keeps its default behavior. Terminals already send it to the running
+        command, and shells start background processes that ignore it.
         """
         received: list[int] = []
         if os.getpid() != 1:

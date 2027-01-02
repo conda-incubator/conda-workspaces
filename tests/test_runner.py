@@ -6,6 +6,7 @@ import shutil
 import signal
 import subprocess
 import sys
+from contextlib import nullcontext
 from pathlib import Path
 
 import pytest
@@ -44,11 +45,26 @@ def test_run_simple_command(tmp_path):
     assert marker.exists()
 
 
+@pytest.mark.parametrize("prefix", [None, sys.prefix], ids=["direct", "activated"])
 @pytest.mark.parametrize("code", [0, 1, 42])
-def test_run_returns_exit_code(tmp_path, code):
-    shell = SubprocessShell()
-    exit_code = shell.run(f"exit {code}", {}, tmp_path)
+def test_run_returns_exit_code(tmp_path: Path, prefix: str | None, code: int) -> None:
+    exit_code = SubprocessShell().run(
+        f"exit {code}", {}, tmp_path, conda_prefix=Path(prefix) if prefix else None
+    )
+
     assert exit_code == code
+
+
+@pytest.mark.parametrize(
+    ("code", "expected"), [(0, -15), (42, 42)], ids=["success", "failure"]
+)
+def test_run_reports_stop_signal_unless_the_task_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: int, expected: int
+) -> None:
+    shell = SubprocessShell()
+    monkeypatch.setattr(shell, "forward_stop_signal", lambda: nullcontext([15]))
+
+    assert shell.run(f"exit {code}", {}, tmp_path) == expected
 
 
 def test_run_with_env(tmp_path):
@@ -390,15 +406,18 @@ def test_first_process_exits_on_interrupt(
     runner = (
         "from pathlib import Path\n"
         "from conda_workspaces.runner import SubprocessShell\n"
-        "command = 'sleep 8 & kill -INT 1; wait'\n"
-        f"SubprocessShell().run(command, {{}}, Path({str(tmp_path)!r}))\n"
+        "command = 'echo started; sleep 8 & kill -INT 1; wait'\n"
+        "try:\n"
+        f"    SubprocessShell().run(command, {{}}, Path({str(tmp_path)!r}))\n"
+        "except KeyboardInterrupt:\n"
+        "    raise SystemExit(42)\n"
     )
 
     result = subprocess.run(
         [*first_process, sys.executable, "-c", runner],
         timeout=5,
         check=False,
-        capture_output=True,
+        stdout=subprocess.PIPE,
     )
 
-    assert result.returncode != 0
+    assert (result.returncode, result.stdout) == (42, b"started\n")

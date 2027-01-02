@@ -154,9 +154,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
   The merge used to write such a `conda.lock` and report success. It now checks
   every platform, fails with the reason and writes nothing. (#268)
 - Run workspace images that have activation scripts as any user, for example with
-  `docker run --user`. Installed scripts now keep the permissions of the original.
-  Since 0.10.0, only the user who installed them could read them. Rebuild affected
-  images.
+  `docker run --user`. Everyone who can read a script can now read the installed
+  copy, and only its owner can change it. Since 0.8.0, only the user who installed
+  it could read it. Rebuild affected images, and run `conda workspace install` again
+  in environments that several users share.
+- Return the exit code of a failed task from `ct run` in JSON and debug mode too,
+  and print errors as JSON.
+- Leave out the progress messages of `conda task run --json` if a task has
+  dependencies. They made the output invalid if a task failed.
+- Say which program or directory is missing if a task can't start, instead of
+  showing a traceback.
+- Cache tasks that have a slash in their name, such as `test/unit`. They ran, but
+  then failed with a traceback.
 
 ## 0.14.1 — 2026-12-19
 

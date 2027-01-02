@@ -120,7 +120,8 @@ def test_not_cached_initially(tmp_path):
     ],
     ids=["shell-string", "argv-list"],
 )
-def test_save_and_check(tmp_path, cmd):
+@pytest.mark.parametrize("name", ["build", "test/unit", "../build"])
+def test_save_and_check(tmp_path, cmd, name):
     src = tmp_path / "main.py"
     src.write_text("print('hello')")
     dist = tmp_path / "dist"
@@ -129,7 +130,7 @@ def test_save_and_check(tmp_path, cmd):
 
     save_cache(
         tmp_path,
-        "build",
+        name,
         cmd,
         {},
         ["main.py"],
@@ -138,7 +139,7 @@ def test_save_and_check(tmp_path, cmd):
     )
     assert is_cached(
         tmp_path,
-        "build",
+        name,
         cmd,
         {},
         ["main.py"],
