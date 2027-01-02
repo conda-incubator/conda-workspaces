@@ -34,13 +34,17 @@ def main(args: list[str] | None = None) -> None:
 
 def main_task(args: list[str] | None = None) -> None:
     """Entry point for the ``ct`` console script."""
+    from conda.base.context import reset_context
+    from conda.exception_handler import conda_exception_handler
+
     from .cli.main import execute_task, generate_task_parser
 
     parser = generate_task_parser()
     parser.prog = "ct"
 
     parsed = parser.parse_args(args)
-    raise SystemExit(execute_task(parsed))
+    reset_context(argparse_args=parsed)
+    raise SystemExit(conda_exception_handler(execute_task, parsed))
 
 
 if __name__ == "__main__":

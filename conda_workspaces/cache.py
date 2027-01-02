@@ -16,6 +16,7 @@ import hashlib
 import json
 from pathlib import Path
 from typing import TYPE_CHECKING
+from urllib.parse import quote
 
 from platformdirs import user_cache_dir
 
@@ -38,7 +39,7 @@ def _task_cache_dir(task_base_dir: Path) -> Path:
 
 def _cache_file(task_base_dir: Path, task_name: str) -> Path:
     """Return the JSON cache file path for a specific task."""
-    return _task_cache_dir(task_base_dir) / f"{task_name}.json"
+    return _task_cache_dir(task_base_dir) / f"{quote(task_name, safe='')}.json"
 
 
 def _file_sha256(path: str) -> str:

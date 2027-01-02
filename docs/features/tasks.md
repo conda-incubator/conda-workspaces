@@ -38,8 +38,9 @@ Running `conda task run check` resolves the full dependency graph and
 runs each task in order.
 
 If a task fails, the remaining tasks don't run, and `conda task run`
-exits with the exit code of the failed task. A task ended by a signal gives 128
-plus the signal number, such as 143 for `SIGTERM`.
+exits with the exit code of the failed task. On Linux and macOS, a task ended by a
+signal gives 128 plus the signal number, such as 143 for `SIGTERM`. Ctrl+C also
+stops conda itself, which then exits with 1.
 
 ## Task aliases
 

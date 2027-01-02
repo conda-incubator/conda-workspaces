@@ -121,6 +121,25 @@ def test_main_renders_json_errors(
     assert captured.err == ""
 
 
+@pytest.mark.usefixtures("reset_conda_context")
+@pytest.mark.parametrize("task", ["fail", "build"], ids=["task", "dependency"])
+def test_main_task_renders_json_errors(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], task: str
+) -> None:
+    manifest = tmp_path / "conda.toml"
+    manifest.write_text(
+        '[tasks]\nfail = "exit 37"\n'
+        'build = { cmd = "echo built", depends-on = ["fail"] }\n',
+        encoding="utf-8",
+    )
+
+    with pytest.raises(SystemExit) as exc_info:
+        main_task(["--file", str(manifest), "run", "--json", task])
+
+    assert exc_info.value.code == 37
+    assert json.loads(capsys.readouterr().out)["return_code"] == 37
+
+
 def test_main_task_sets_prog_to_ct(monkeypatch: pytest.MonkeyPatch) -> None:
     fake_parser = _FakeParser()
 

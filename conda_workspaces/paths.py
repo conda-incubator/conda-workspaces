@@ -436,6 +436,7 @@ def atomic_binary_writer_at(
     display_path: Path,
     expected_identity: FileIdentity | None | object = _ANY_FILE_IDENTITY,
     expected_generation: FileGeneration | None | object = _ANY_FILE_GENERATION,
+    mode: int | None = None,
 ) -> Generator[BinaryIO]:
     """Atomically replace a file relative to an already anchored directory."""
     try:
@@ -447,13 +448,13 @@ def atomic_binary_writer_at(
     except FileNotFoundError:
         initial_identity = None
         initial_generation = None
-        mode = None
     else:
         if not stat.S_ISREG(initial.st_mode):
             raise ValueError(f"Output path is not a regular file: {display_path}")
         initial_identity = initial.st_dev, initial.st_ino
         initial_generation = _stat_generation(initial)
-        mode = stat.S_IMODE(initial.st_mode) & 0o777
+        if mode is None:
+            mode = stat.S_IMODE(initial.st_mode) & 0o777
     if (
         expected_identity is not _ANY_FILE_IDENTITY
         and initial_identity != expected_identity
@@ -669,10 +670,12 @@ def atomic_binary_writer(
     *,
     expected_identity: FileIdentity | None | object = _ANY_FILE_IDENTITY,
     expected_generation: FileGeneration | None | object = _ANY_FILE_GENERATION,
+    mode: int | None = None,
 ) -> Generator[BinaryIO]:
     """Publish a regular file atomically, keeping new files private.
 
-    Replacements retain the existing file's ordinary permission bits.
+    Replacements retain the existing file's ordinary permission bits. *mode* sets
+    others, once the file is complete.
     """
     path = canonicalize_system_path_alias(path)
     if path.is_symlink():
@@ -687,6 +690,7 @@ def atomic_binary_writer(
                 display_path=path,
                 expected_identity=expected_identity,
                 expected_generation=expected_generation,
+                mode=mode,
             ) as stream:
                 yield stream
             final = os.stat(
@@ -743,8 +747,9 @@ def atomic_binary_writer(
             yield cast("BinaryIO", stream)
             stream.flush()
             os.fsync(stream.fileno())
-            if initial is not None:
+            if mode is None and initial is not None:
                 mode = stat.S_IMODE(initial.st_mode) & 0o777
+            if mode is not None:
                 if hasattr(os, "fchmod"):
                     os.fchmod(stream.fileno(), mode)
                 else:

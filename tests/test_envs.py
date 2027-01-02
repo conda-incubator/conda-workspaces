@@ -16,8 +16,8 @@ import pytest
 
 if TYPE_CHECKING:
     from argparse import ArgumentParser, Namespace
-    from collections.abc import Iterator
-    from typing import Any
+    from collections.abc import Generator, Iterator
+    from typing import Any, BinaryIO
 
     from tests.conftest import CreateWorkspaceEnv, SnapshotTree
 
@@ -58,6 +58,7 @@ from conda_workspaces.models import (
     PyPIDependency,
     WorkspaceConfig,
 )
+from conda_workspaces.paths import atomic_binary_writer
 from conda_workspaces.resolver import ResolvedEnvironment
 
 
@@ -1521,21 +1522,18 @@ def test_apply_activation_env(
 
 @pytest.mark.skipif(os.name == "nt", reason="requires POSIX permissions")
 @pytest.mark.parametrize(
-    ("mode", "existing_mode", "expected"),
-    [
-        (0o644, None, 0o644),
-        (0o600, None, 0o600),
-        (0o4755, None, 0o755),
-        (0o644, 0o600, 0o600),
-    ],
-    ids=["shared", "private", "setuid", "existing"],
+    ("mode", "expected"),
+    [(0o644, 0o644), (0o600, 0o600), (0o400, 0o600), (0o1777, 0o755)],
+    ids=["shared", "private", "read-only", "writable-by-others"],
 )
-def test_apply_activation_scripts_copies_permissions_to_new_files(
+@pytest.mark.parametrize("existing_mode", [None, 0o600, 0o644])
+def test_apply_activation_scripts_lets_the_same_users_read_them(
     tmp_path: Path, mode: int, existing_mode: int | None, expected: int
 ) -> None:
     script = tmp_path / "setup.sh"
     script.write_text("echo hello", encoding="utf-8")
     script.chmod(mode)
+    assert stat.S_IMODE(script.stat().st_mode) == mode
     installed = tmp_path / "env" / "etc" / "conda" / "activate.d" / "setup.sh"
     installed.parent.mkdir(parents=True)
     if existing_mode is not None:
@@ -1543,7 +1541,37 @@ def test_apply_activation_scripts_copies_permissions_to_new_files(
 
     _apply_activation_scripts(tmp_path / "env", [str(script)])
 
+    assert installed.read_text(encoding="utf-8") == "echo hello"
     assert stat.S_IMODE(installed.stat().st_mode) == expected
+
+
+@pytest.mark.skipif(os.name == "nt", reason="requires POSIX permissions")
+def test_apply_activation_scripts_keeps_private_contents_private(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The script is replaced with a public one right after it was read."""
+    script = tmp_path / "setup.sh"
+    script.write_text("private", encoding="utf-8")
+    script.chmod(0o600)
+    installed = tmp_path / "env" / "etc" / "conda" / "activate.d" / "setup.sh"
+    installed.parent.mkdir(parents=True)
+    temporary_modes: list[int] = []
+
+    @contextmanager
+    def replace_script(*args: Any, **kwargs: Any) -> Generator[BinaryIO]:
+        script.unlink()
+        script.write_text("public", encoding="utf-8")
+        script.chmod(0o644)
+        with atomic_binary_writer(*args, **kwargs) as stream:
+            yield stream
+            temporary_modes.append(stat.S_IMODE(os.fstat(stream.fileno()).st_mode))
+
+    monkeypatch.setattr(envs_mod, "atomic_binary_writer", replace_script)
+    _apply_activation_scripts(tmp_path / "env", [str(script)])
+
+    assert installed.read_text(encoding="utf-8") == "private"
+    assert stat.S_IMODE(installed.stat().st_mode) == 0o600
+    assert temporary_modes == [0o600]
 
 
 def test_apply_activation_env_empty(

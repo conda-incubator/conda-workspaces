@@ -632,7 +632,9 @@ def test_execute_run_failure(tmp_path, fake_shell):
 
 @pytest.mark.parametrize("command", ["fail", "ad-hoc"])
 @pytest.mark.parametrize(
-    ("task_code", "expected"), [(3, 3), (-15, 143)], ids=["failure", "signal"]
+    ("task_code", "expected"),
+    [(3, 3), (-15, 143), (-2, 130)],
+    ids=["failure", "terminated", "interrupted"],
 )
 def test_execute_task_returns_exit_code_of_task(
     tmp_path, capsys, fake_shell, command, task_code, expected
@@ -646,25 +648,46 @@ def test_execute_task_returns_exit_code_of_task(
     assert f"failed with exit code {expected}." in capsys.readouterr().err
 
 
-def test_execute_run_failure_with_deps(tmp_path, capsys, fake_shell):
-    """Failed task in a dep chain shows Failed status."""
+@pytest.mark.parametrize(
+    ("failing", "expected"),
+    [("setup", ["echo setup"]), ("build", ["echo setup", "echo other", "make"])],
+    ids=["dependency", "task"],
+)
+def test_execute_run_failure_with_deps(tmp_path, capsys, fake_shell, failing, expected):
+    """Tasks after the failed one don't run."""
     task_file = tmp_path / "conda.toml"
     task_file.write_text(
-        '[tasks]\nsetup = "echo setup"\n\n'
-        '[tasks.build]\ncmd = "make"\ndepends-on = ["setup"]\n'
+        '[tasks]\nsetup = "echo setup"\nother = "echo other"\n\n'
+        '[tasks.build]\ncmd = "make"\ndepends-on = ["setup", "other"]\n'
     )
 
     def selective_fail(cmd, env, cwd, conda_prefix=None, clean_env=False):
         fake_shell.calls.append((cmd, env, cwd, conda_prefix, clean_env))
-        return 1 if cmd == "make" else 0
+        return 37 if cmd == expected[-1] else 0
 
     fake_shell.run = selective_fail
-    with pytest.raises(TaskExecutionError, match="build"):
+    with pytest.raises(TaskExecutionError, match=failing) as exc_info:
         execute_run(_run_args(task_file, task_name="build"))
 
-    output = capsys.readouterr().out
-    assert "Failed" in output
-    assert "build" in output
+    assert exc_info.value.return_code == 37
+    assert [call[0] for call in fake_shell.calls] == expected
+    assert f"Failed {failing} task" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("task", "error"),
+    [
+        ('cmd = ["./missing-program"]', "missing-program"),
+        ('cmd = "true"\ncwd = "missing-directory"', "missing-directory"),
+    ],
+    ids=["program", "directory"],
+)
+def test_execute_run_names_what_it_cannot_start(tmp_path, task, error):
+    task_file = tmp_path / "conda.toml"
+    task_file.write_text(f"[tasks.check]\n{task}\n")
+
+    with pytest.raises(CondaWorkspacesError, match=f"'check': .*{error}"):
+        execute_run(_run_args(task_file, task_name="check"))
 
 
 def test_execute_run_dep_chain_markers(tmp_path, capsys, fake_shell):

@@ -239,6 +239,8 @@ def execute_run(args: argparse.Namespace, *, console: Console | None = None) -> 
             console=console,
         )
 
+    # Conda prints errors as JSON, so there can't be anything else on stdout.
+    quiet = quiet or context.json
     has_deps = len(order) > 1 or tasks[target_name].is_alias
     shell = SubprocessShell()
     task_count = 0
@@ -353,13 +355,16 @@ def execute_run(args: argparse.Namespace, *, console: Console | None = None) -> 
                     f"{status.escape_for_console(rendered_outputs)}[/dim]"
                 )
 
-        exit_code = shell.run(
-            cmd,
-            task_env,
-            cwd,
-            conda_prefix=task_prefix,
-            clean_env=clean_env,
-        )
+        try:
+            exit_code = shell.run(
+                cmd,
+                task_env,
+                cwd,
+                conda_prefix=task_prefix,
+                clean_env=clean_env,
+            )
+        except OSError as exc:
+            raise CondaWorkspacesError(f"Cannot start task '{name}': {exc}") from exc
 
         if exit_code != 0:
             if has_deps and not quiet:
